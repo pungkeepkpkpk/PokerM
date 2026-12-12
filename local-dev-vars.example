@@ -1,0 +1,5 @@
+ROOMS_ENABLED=1
+ROOMS_ACCOUNT_IDENTITY=sites
+SITE_BUILD_VERSION=local-poker-qa
+# Optional. Match a legacy admin account created in your own local database.
+# DEVELOPER_OWNER_USERNAME=

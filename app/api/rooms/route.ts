@@ -1,0 +1,290 @@
+import { env } from "cloudflare:workers";
+import { getChatGPTUser } from "../../chatgpt-auth";
+import { createHash, randomBytes } from "node:crypto";
+import { applyPoker, pokerView } from "../../../lib/poker.mjs";
+import { handOpen, pokerReceipt } from "../../../lib/poker-session.mjs";
+import { mergePokerBalances, pokerBalances, pokerName, resetPokerBalances } from "../../../lib/poker-money.mjs";
+
+export const dynamic = "force-dynamic";
+
+const binding = env as Cloudflare.Env & { ROOMS_ENABLED?: string; ROOMS_ACCOUNT_IDENTITY?: string; DEVELOPER_OWNER_USERNAME?: string; SITE_BUILD_VERSION?: string };
+const actorCookie = "__Host-circle-room";
+const hash = (value: string) => createHash("sha256").update(value).digest("hex");
+const key = (bytes = 16) => randomBytes(bytes).toString("hex");
+type Member = { name: string; code: string };
+type Options = { stack: number; sb: number; bb: number };
+type Snapshot = {
+  title: string;
+  options: Options;
+  members: Record<string, Member>;
+  game: ReturnType<typeof applyPoker>;
+  balances: { name: string; cents: number }[];
+  receipts: { id: string; receipt: NonNullable<ReturnType<typeof pokerReceipt>> }[];
+};
+type Room = { id: string; invite: string; host: string; owner_account: string | null; revision: number; snapshot: string };
+type Role = "Host" | "Player";
+
+const hostOps = new Set(["configure", "start", "cancelHand", "pause", "resume", "settle", "archive", "resetStats", "deleteReceipt", "removePlayer"]);
+const playerOps = new Set(["act", "sitOut", "resumeSeat", "adjustChips"]);
+const bad = (message: string, status = 400) => response({ message }, status);
+const missing = () => bad("ไม่พบโต๊ะหรือคุณไม่มีสิทธิ์เข้าโต๊ะนี้", 404);
+const stale = () => bad("โต๊ะเพิ่งอัปเดต กรุณาตรวจสถานะแล้วลองอีกครั้ง", 409);
+
+function response(value: unknown, status = 200, token?: string) {
+  const headers = new Headers({ "Cache-Control": "no-store", "Referrer-Policy": "no-referrer", "X-Content-Type-Options": "nosniff", "X-Robots-Tag": "noindex, nofollow" });
+  if (token) headers.set("Set-Cookie", `${actorCookie}=${token}; Path=/; Max-Age=2592000; HttpOnly; Secure; SameSite=Strict`);
+  return Response.json(value, { status, headers });
+}
+
+function cookie(req: Request, name: string) {
+  return req.headers.get("cookie")?.match(new RegExp(`(?:^|;\\s*)${name}=([a-f0-9]{64})(?:;|$)`))?.[1];
+}
+
+function nameOf(value: unknown, max = 30) {
+  if (typeof value !== "string") return "";
+  const text = value.normalize("NFKC").trim();
+  return text && text.length <= max && !/[\p{Cc}\p{Cf}]/u.test(text) ? text : "";
+}
+
+function optionsOf(body: Record<string, unknown>): Options | null {
+  const { stack, sb, bb } = body;
+  const valid = (value: unknown): value is number => typeof value === "number" && Number.isSafeInteger(value) && value >= 1 && value <= 1_000_000;
+  return valid(stack) && valid(sb) && valid(bb) && sb < bb && bb <= stack ? { stack, sb, bb } : null;
+}
+
+async function accountKey() {
+  if (binding.ROOMS_ACCOUNT_IDENTITY !== "sites") return undefined;
+  const user = await getChatGPTUser();
+  return user ? hash("sites-owner:" + user.userId) : undefined;
+}
+
+function audience(room: Room, state: Snapshot, actor: string | undefined, account: string | undefined): Role | null {
+  if (room.owner_account ? room.owner_account === account : Boolean(actor && room.host === actor)) return "Host";
+  return actor && Object.hasOwn(state.members, actor) ? "Player" : null;
+}
+
+function projectRoom(room: Room, state: Snapshot, actor: string | undefined, role: Role) {
+  const seat = actor ? state.members[actor] : undefined;
+  const { game, actions, you, street, pots, dealerDue } = pokerView(state.game, false, seat?.code);
+  return {
+    id: room.id, title: state.title, revision: room.revision, role, options: state.options,
+    invite: role === "Host" ? room.invite : undefined, members: Object.values(state.members).map(member => member.name),
+    seat: seat?.name, game, actions, you, street, pots, dealerDue,
+    needsOwnerLink: role === "Host" && room.owner_account === null,
+    history: state.game?.history ?? [],
+    balances: mergePokerBalances(state.balances, pokerBalances(state.game)).filter(row => row.cents !== 0),
+    receipts: state.receipts,
+  };
+}
+
+async function readRoom(db: D1Database, column: "id" | "invite", id: unknown) {
+  if (typeof id !== "string" || !/^[0-9a-f]{32}$/.test(id)) return null;
+  return db.prepare(`SELECT id, invite, host, owner_account, revision, snapshot FROM game_rooms WHERE ${column} = ?`).bind(id).first<Room>();
+}
+
+async function developer(db: D1Database, req: Request) {
+  const session = cookie(req, "__Host-circle-admin");
+  const owner = binding.DEVELOPER_OWNER_USERNAME;
+  if (!session || !owner) return false;
+  return Boolean(await db.prepare(
+    "SELECT 1 FROM admin_sessions WHERE token=? AND expires>? AND EXISTS (SELECT 1 FROM ledger WHERE id=1 AND username=?)"
+  ).bind(hash(session), Math.floor(Date.now() / 1000), owner).first());
+}
+
+async function recordError(db: D1Database, kind: "room_read" | "room_write") {
+  // No URL, room ID, headers, payload, stack trace, names or financial data.
+  await db.prepare("INSERT INTO game_system_errors (id, kind, at) VALUES (?, ?, ?)").bind(key(), kind, Date.now()).run().catch(() => {});
+}
+
+export async function GET(req: Request) {
+  const db = binding.DB;
+  if (binding.ROOMS_ENABLED !== "1" || !db) return missing();
+  try {
+    const params = new URL(req.url).searchParams;
+    if (params.has("system")) {
+      if (!await developer(db, req)) return missing();
+      const session = cookie(req, "__Host-circle-admin")!;
+      await db.prepare("INSERT INTO game_role_audit (id,room_id,event,at) VALUES (?,NULL,?,?) ON CONFLICT(id) DO NOTHING")
+        .bind(hash("developer-session:" + session), "developer_session_verified", Date.now()).run();
+      const [rooms, roles, errors] = await db.batch([
+        db.prepare("SELECT COUNT(*) AS count FROM game_rooms"),
+        db.prepare("SELECT event, COUNT(*) AS count FROM game_role_audit GROUP BY event"),
+        db.prepare("SELECT kind, at FROM game_system_errors ORDER BY at DESC LIMIT 25"),
+      ]);
+      return response({ status: "healthy", version: binding.SITE_BUILD_VERSION ?? "private-qa", tables: (rooms.results[0] as { count?: number } | undefined)?.count ?? 0, roles: roles.results, errors: errors.results });
+    }
+    const account = await accountKey();
+    if (params.has("owned")) {
+      if (!account) return response({ enabled: binding.ROOMS_ACCOUNT_IDENTITY === "sites", signedIn: false, tables: [] });
+      const list = await db.prepare(
+        "SELECT id, json_extract(snapshot, '$.title') AS title FROM game_rooms WHERE owner_account=? ORDER BY rowid DESC LIMIT 100"
+      ).bind(account).all<{ id: string; title: string }>();
+      return response({ enabled: true, signedIn: true, tables: list.results });
+    }
+    const token = cookie(req, actorCookie);
+    const room = await readRoom(db, "id", params.get("table"));
+    if (!room) return missing();
+    const actor = token ? hash(token) : undefined, state: Snapshot = JSON.parse(room.snapshot);
+    const role = audience(room, state, actor, account);
+    return role ? response(projectRoom(room, state, actor, role)) : missing();
+  } catch {
+    await recordError(db, "room_read");
+    return bad("โหลดข้อมูลไม่สำเร็จ", 500);
+  }
+}
+
+class GameRuleError extends Error {}
+
+function runGame(state: Snapshot, op: string, args: Record<string, unknown> = {}, host = true) {
+  try { return applyPoker(state.game, { ...args, op, now: Date.now() }, host, () => key(6)); }
+  catch (error) { if (error instanceof Error && error.constructor === Error) throw new GameRuleError(error.message); throw error; }
+}
+
+function seedGame(state: Snapshot) {
+  const members = Object.values(state.members);
+  if (members.length < 2) throw new GameRuleError("ต้องมีผู้เล่นอย่างน้อย 2 คน");
+  let index = 0;
+  let game = applyPoker(null, {
+    op: "setup", names: members.map(member => member.name), ...state.options,
+    rateChips: 1, rateCents: 100, minCents: 1,
+  }, true, () => members[index++].code);
+  game = applyPoker(game, { op: "openSeating" }, true, () => key(6));
+  for (const member of members) game = applyPoker(game, { op: "join", code: member.code }, false, () => key(6));
+  return game;
+}
+
+async function update(db: D1Database, room: Room, state: Snapshot, event?: "player_joined" | "player_removed") {
+  const mutation = key();
+  const write = db.prepare("UPDATE game_rooms SET snapshot=?, revision=revision+1, mutation=? WHERE id=? AND revision=?")
+    .bind(JSON.stringify(state), mutation, room.id, room.revision);
+  const [result] = event ? await db.batch([write, db.prepare(
+    "INSERT INTO game_role_audit (id, room_id, event, at) SELECT ?, id, ?, ? FROM game_rooms WHERE id=? AND mutation=?"
+  ).bind(key(), event, Date.now(), room.id, mutation)]) : [await write.run()];
+  if (!result.meta.changes) return false;
+  room.revision++;
+  return true;
+}
+
+export async function POST(req: Request) {
+  const db = binding.DB;
+  if (binding.ROOMS_ENABLED !== "1" || !db) return missing();
+  if (req.headers.get("origin") !== new URL(req.url).origin || !req.headers.get("content-type")?.startsWith("application/json")) return bad("คำขอไม่ถูกต้อง", 403);
+  let body: Record<string, unknown>;
+  try {
+    const raw = await req.text();
+    if (raw.length > 16_384) return bad("คำขอยาวเกินไป", 413);
+    body = JSON.parse(raw);
+    if (!body || typeof body !== "object" || Array.isArray(body)) return bad("คำขอไม่ถูกต้อง");
+  } catch { return bad("คำขอไม่ถูกต้อง"); }
+  const op = body.op;
+  if (typeof op !== "string") return bad("คำขอไม่ถูกต้อง");
+  const existing = cookie(req, actorCookie);
+  if (op === "session") return response({ ready: true }, 200, existing ? undefined : key(32));
+  const actor = existing ? hash(existing) : undefined;
+  try {
+    const account = await accountKey();
+    if (op === "create") {
+      if (!account) return bad("เข้าสู่ระบบด้วย ChatGPT ก่อนสร้างโต๊ะ", 401);
+      const title = nameOf(body.title, 60), options = optionsOf(body);
+      if (!title || !options) return bad("ตรวจชื่อโต๊ะและจำนวน Chips เริ่มต้นกับ SB / BB");
+      if (typeof body.requestId !== "string" || !/^[a-f0-9-]{36}$/.test(body.requestId)) return bad("เปิดหน้าโต๊ะใหม่ก่อนสร้างโต๊ะ", 409);
+      const id = hash(account + ":" + body.requestId).slice(0, 32), invite = key();
+      const previous = await readRoom(db, "id", id);
+      if (previous?.owner_account === account) return response({ id });
+      const state: Snapshot = { title, options, members: {}, game: null, balances: [], receipts: [] };
+      await db.batch([
+        db.prepare("INSERT INTO game_rooms (id,invite,host,owner_account,revision,snapshot,mutation) VALUES (?,?,?, ?,1,?,?) ON CONFLICT(id) DO NOTHING").bind(id, invite, "", account, JSON.stringify(state), key()),
+        db.prepare("INSERT INTO game_role_audit (id,room_id,event,at) SELECT ?, id, ?, ? FROM game_rooms WHERE id=? AND owner_account=? ON CONFLICT(id) DO NOTHING")
+          .bind(id, "host_created", Date.now(), id, account),
+      ]);
+      return response({ id }, 201);
+    }
+    const room = await readRoom(db, op === "join" ? "invite" : "id", op === "join" ? body.invite : body.table);
+    if (!room) return missing();
+    const state: Snapshot = JSON.parse(room.snapshot);
+    const role = audience(room, state, actor, account);
+    if (op === "linkOwner") {
+      if (!account || !actor || room.owner_account !== null || room.host !== actor) return missing();
+      if (body.revision !== room.revision) return stale();
+      const mutation = key();
+      const [write] = await db.batch([
+        db.prepare("UPDATE game_rooms SET owner_account=?, host='', revision=revision+1, mutation=? WHERE id=? AND owner_account IS NULL AND host=? AND revision=?")
+          .bind(account, mutation, room.id, actor, room.revision),
+        db.prepare("INSERT INTO game_role_audit (id, room_id, event, at) SELECT ?, id, ?, ? FROM game_rooms WHERE id=? AND mutation=?")
+          .bind(key(), "host_account_linked", Date.now(), room.id, mutation),
+      ]);
+      if (!write.meta.changes) return stale();
+      room.owner_account = account;
+      room.revision++;
+      return response(projectRoom(room, state, actor, "Host"));
+    }
+    if (op === "join") {
+      if (!actor) return missing();
+      if (state.members[actor]) return response({ id: room.id });
+      const name = nameOf(body.name);
+      if (!name) return bad("กรอกชื่อผู้เล่น");
+      if (Object.values(state.members).some(member => pokerName(member.name) === pokerName(name))) return bad("ชื่อนี้มีที่นั่งอยู่แล้ว", 409);
+      if (Object.keys(state.members).length >= 9) return bad("ที่นั่งเต็มแล้ว", 409);
+      let code = key(6);
+      if (state.game) {
+        const lastSeat = state.game.seats.at(-1);
+        const game = runGame(state, "addSeat", { name, afterCode: lastSeat?.code });
+        const seat = game.seats.find((candidate: Member) => candidate.name === name);
+        code = seat.code;
+        state.game = applyPoker(game, { op: "join", code }, false, () => key(6));
+      }
+      state.members[actor] = { name, code };
+      if (!await update(db, room, state, "player_joined")) return stale();
+      return response({ id: room.id });
+    }
+    if (!role || (hostOps.has(op) && role !== "Host")) return missing();
+    if (!hostOps.has(op) && !playerOps.has(op)) return bad("คำสั่งนี้ไม่รองรับ");
+    if (body.revision !== room.revision) return stale();
+    const seat = actor ? state.members[actor] : undefined;
+    if (playerOps.has(op) && !seat) return missing();
+
+    let event: "player_removed" | undefined;
+    if (op === "configure") {
+      const options = optionsOf(body);
+      if (!options || state.game) return bad("ตั้งค่า Chips และ blinds ได้ก่อนเริ่มเกม");
+      state.options = options;
+    } else if (op === "resetStats") {
+      if (handOpen(state.game)) return bad("จบหรือยกเลิกมือก่อนล้างสถิติ", 409);
+      state.game = resetPokerBalances(state.game);
+      if (state.game) state.game.history = [];
+      state.balances = [];
+      state.receipts = [];
+    } else if (op === "deleteReceipt") {
+      state.receipts = state.receipts.filter(entry => entry.id !== body.receipt);
+    } else if (op === "archive") {
+      if (handOpen(state.game)) return bad("จบมือก่อนปิดเกม", 409);
+      let receipt: ReturnType<typeof pokerReceipt>;
+      try { receipt = pokerReceipt(state.game, Date.now()); }
+      catch (error) { if (error instanceof Error && error.constructor === Error) throw new GameRuleError(error.message); throw error; }
+      if (!receipt) return bad("ยังไม่มีเกมให้บันทึก");
+      if (state.receipts.length >= 100) return bad("ใบสรุปเต็ม ลบใบสรุปเก่าก่อนปิดเกม", 409);
+      state.receipts.unshift({ id: key(), receipt });
+      state.balances = mergePokerBalances(state.balances, pokerBalances(state.game));
+      state.game = null;
+    } else if (op === "removePlayer") {
+      const entry = Object.entries(state.members).find(([, member]) => member.name === body.name);
+      if (!entry) return missing();
+      if (state.game) state.game = runGame(state, "removeSeat", { seatCode: entry[1].code });
+      delete state.members[entry[0]];
+      event = "player_removed";
+    } else if (playerOps.has(op)) {
+      // The client never chooses the code, acting player or role.
+      state.game = runGame(state, op, { code: seat!.code, action: body.move, amount: body.amount, chips: body.chips }, false);
+    } else {
+      if (op === "start" && !state.game) state.game = seedGame(state);
+      state.game = runGame(state, op, op === "settle" ? { winnerNames: body.winnerNames } : {});
+    }
+    if (JSON.stringify(state).length > 750_000) return bad("พื้นที่บันทึกโต๊ะเต็ม กรุณาลบใบสรุปเก่า", 409);
+    if (!await update(db, room, state, event)) return stale();
+    return response(projectRoom(room, state, actor, role));
+  } catch (error) {
+    if (error instanceof GameRuleError) return bad(error.message);
+    await recordError(db, "room_write");
+    return bad("บันทึกข้อมูลไม่สำเร็จ", 500);
+  }
+}
