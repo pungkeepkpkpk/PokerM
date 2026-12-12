@@ -87,3 +87,21 @@
   .shell:has(:global(.poker-dock)) .roomContent { overflow:visible; padding-top:0; }
   .shell :global(.poker-player-controls.poker-dock) { position:static; max-height:none; overflow:visible; }
 }
+
+.secondaryLink { display:inline-flex; align-items:center; min-height:44px; padding:7px 10px; color:#183858; font-weight:700; }
+.inviteCard { margin:12px 0; border:1px solid #d3dee9; border-radius:12px; padding:12px; }
+.inviteCard img { display:block; max-width:100%; height:auto; margin:8px auto; }
+.roomCode { color:#15365f; letter-spacing:.18em; font-size:1.25rem; overflow-wrap:anywhere; }
+.profileForm { margin-bottom:14px; }
+.soundLabel { display:flex; align-items:center; gap:8px; margin:10px 0; }
+.soundLabel input { width:18px; min-height:auto; }
+.shell[data-table-theme="midnight"] :global(.poker-center) { background:radial-gradient(ellipse at 50% 28%,#294d81,#102747 87%); }
+.shell[data-table-theme="wine"] :global(.poker-center) { background:radial-gradient(ellipse at 50% 28%,#894254,#421624 87%); }
+.shell[data-chip-theme="contrast"] :global(.poker-value-stack) { --chip-face:#11652f; --chip-side:#063b1a; }
+.shell[data-chip-theme="contrast"] :global(.poker-value-stack[data-value="100"]) { --chip-face:#906400; --chip-side:#594000; }
+.shell[data-chip-theme="contrast"] :global(.poker-value-stack[data-value="5"]) { --chip-face:#813abd; --chip-side:#56228a; }
+.shell[data-chip-theme="contrast"] :global(.poker-value-stack[data-value="1"]) { --chip-face:#242b3a; --chip-side:#131925; }
+.shell a.brand {
+  display:inline-flex; align-items:center; min-height:40px; padding:6px 11px;
+  border:1px solid #183858; border-radius:9px; text-decoration:none;
+}

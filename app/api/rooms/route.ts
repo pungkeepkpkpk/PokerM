@@ -1,16 +1,38 @@
 import { env } from "cloudflare:workers";
 import { getChatGPTUser } from "../../chatgpt-auth";
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, randomBytes, randomInt } from "node:crypto";
 import { applyPoker, pokerView } from "../../../lib/poker.mjs";
 import { handOpen, pokerReceipt } from "../../../lib/poker-session.mjs";
 import { mergePokerBalances, pokerBalances, pokerName, resetPokerBalances } from "../../../lib/poker-money.mjs";
 
+import { hasPasskey, passkeyOwner, passkeyRequest } from "../../../lib/rooms-passkeys.mjs";
+
+import { profileDefaults, selectProfile, validProfile } from "../../../lib/room-profile.mjs";
+
 export const dynamic = "force-dynamic";
 
-const binding = env as Cloudflare.Env & { ROOMS_ENABLED?: string; ROOMS_ACCOUNT_IDENTITY?: string; DEVELOPER_OWNER_USERNAME?: string; SITE_BUILD_VERSION?: string };
+const binding = env as Cloudflare.Env & { ROOMS_ENABLED?: string; ROOMS_ACCOUNT_IDENTITY?: string; DEVELOPER_OWNER_USERNAME?: string; SITE_BUILD_VERSION?: string; ROOMS_PREVIEW_ORIGIN?: string; GOOGLE_CLIENT_ID?: string; GOOGLE_CLIENT_SECRET?: string };
 const actorCookie = "__Host-circle-room";
 const hash = (value: string) => createHash("sha256").update(value).digest("hex");
 const key = (bytes = 16) => randomBytes(bytes).toString("hex");
+const shortInvite = /^[a-z]\d[a-z]\d[a-z]\d$/;
+const legacyRoomKey = /^[0-9a-f]{32}$/;
+function makeInvite() {
+  return Array.from({ length: 3 }, () => String.fromCharCode(97 + randomInt(26)) + randomInt(10)).join("");
+}
+
+async function allowJoinAttempt(db: D1Database, req: Request) {
+  const now = Date.now();
+  const minute = Math.floor(now / 60_000);
+  const address = req.headers.get("cf-connecting-ip") ?? "unknown";
+  const bucket = hash("room-join:" + minute + ":" + address);
+  const [result] = await db.batch([
+    db.prepare("INSERT INTO room_join_limits (bucket, attempts, expires) VALUES (?, 1, ?) ON CONFLICT(bucket) DO UPDATE SET attempts=attempts+1 WHERE attempts < 30 RETURNING attempts")
+      .bind(bucket, (minute + 1) * 60_000),
+    db.prepare("DELETE FROM room_join_limits WHERE bucket IN (SELECT bucket FROM room_join_limits WHERE expires <= ? LIMIT 100)").bind(now),
+  ]);
+  return result.results.length !== 0;
+}
 type Member = { name: string; code: string };
 type Options = { stack: number; sb: number; bb: number };
 type Snapshot = {
@@ -52,10 +74,25 @@ function optionsOf(body: Record<string, unknown>): Options | null {
   return valid(stack) && valid(sb) && valid(bb) && sb < bb && bb <= stack ? { stack, sb, bb } : null;
 }
 
-async function accountKey() {
+async function sitesAccountKey() {
   if (binding.ROOMS_ACCOUNT_IDENTITY !== "sites") return undefined;
   const user = await getChatGPTUser();
   return user ? hash("sites-owner:" + user.userId) : undefined;
+}
+
+async function accountKey(req: Request) {
+  return await sitesAccountKey() ?? (await passkeyOwner(binding.DB, req, Date.now()) ?? undefined);
+}
+
+function requestOrigin(req: Request) {
+  const actual = new URL(req.url);
+  const preview = binding.ROOMS_PREVIEW_ORIGIN;
+  const candidate = preview ? new URL(preview) : null;
+  return candidate && req.headers.get("origin") === candidate.origin ? candidate : actual;
+}
+
+class PasskeyRequestError extends Error {
+  constructor(message: string, readonly status: number) { super(message); }
 }
 
 function audience(room: Room, state: Snapshot, actor: string | undefined, account: string | undefined): Role | null {
@@ -68,7 +105,7 @@ function projectRoom(room: Room, state: Snapshot, actor: string | undefined, rol
   const { game, actions, you, street, pots, dealerDue } = pokerView(state.game, false, seat?.code);
   return {
     id: room.id, title: state.title, revision: room.revision, role, options: state.options,
-    invite: role === "Host" ? room.invite : undefined, members: Object.values(state.members).map(member => member.name),
+    invite: role === "Host" ? room.invite.toUpperCase() : undefined, members: Object.values(state.members).map(member => member.name),
     seat: seat?.name, game, actions, you, street, pots, dealerDue,
     needsOwnerLink: role === "Host" && room.owner_account === null,
     history: state.game?.history ?? [],
@@ -78,8 +115,10 @@ function projectRoom(room: Room, state: Snapshot, actor: string | undefined, rol
 }
 
 async function readRoom(db: D1Database, column: "id" | "invite", id: unknown) {
-  if (typeof id !== "string" || !/^[0-9a-f]{32}$/.test(id)) return null;
-  return db.prepare(`SELECT id, invite, host, owner_account, revision, snapshot FROM game_rooms WHERE ${column} = ?`).bind(id).first<Room>();
+  if (typeof id !== "string") return null;
+  const lookup = column === "invite" ? id.trim().toLowerCase() : id;
+  if (!legacyRoomKey.test(lookup) && (column !== "invite" || !shortInvite.test(lookup))) return null;
+  return db.prepare(`SELECT id, invite, host, owner_account, revision, snapshot FROM game_rooms WHERE ${column} = ?`).bind(lookup).first<Room>();
 }
 
 async function developer(db: D1Database, req: Request) {
@@ -113,13 +152,15 @@ export async function GET(req: Request) {
       ]);
       return response({ status: "healthy", version: binding.SITE_BUILD_VERSION ?? "private-qa", tables: (rooms.results[0] as { count?: number } | undefined)?.count ?? 0, roles: roles.results, errors: errors.results });
     }
-    const account = await accountKey();
+    const account = await accountKey(req);
     if (params.has("owned")) {
-      if (!account) return response({ enabled: binding.ROOMS_ACCOUNT_IDENTITY === "sites", signedIn: false, tables: [] });
+      const google = Boolean(binding.GOOGLE_CLIENT_ID && binding.GOOGLE_CLIENT_SECRET);
+      if (!account) return response({ enabled: true, google, chatGPT: binding.ROOMS_ACCOUNT_IDENTITY === "sites", signedIn: false, tables: [] });
       const list = await db.prepare(
         "SELECT id, json_extract(snapshot, '$.title') AS title FROM game_rooms WHERE owner_account=? ORDER BY rowid DESC LIMIT 100"
       ).bind(account).all<{ id: string; title: string }>();
-      return response({ enabled: true, signedIn: true, tables: list.results });
+      const saved = await db.prepare("SELECT settings FROM room_profiles WHERE owner=?").bind(account).first<{settings: string}>();
+      return response({ enabled: true, google, chatGPT: !!(await sitesAccountKey()), signedIn: true, hasPasskey: await hasPasskey(db, account), profile: saved ? JSON.parse(saved.settings) : profileDefaults, tables: list.results });
     }
     const token = cookie(req, actorCookie);
     const room = await readRoom(db, "id", params.get("table"));
@@ -168,7 +209,8 @@ async function update(db: D1Database, room: Room, state: Snapshot, event?: "play
 export async function POST(req: Request) {
   const db = binding.DB;
   if (binding.ROOMS_ENABLED !== "1" || !db) return missing();
-  if (req.headers.get("origin") !== new URL(req.url).origin || !req.headers.get("content-type")?.startsWith("application/json")) return bad("คำขอไม่ถูกต้อง", 403);
+  const origin = requestOrigin(req);
+  if (req.headers.get("origin") !== origin.origin || req.headers.get("content-type")?.split(";")[0] !== "application/json") return bad("คำขอไม่ถูกต้อง", 403);
   let body: Record<string, unknown>;
   try {
     const raw = await req.text();
@@ -182,23 +224,46 @@ export async function POST(req: Request) {
   if (op === "session") return response({ ready: true }, 200, existing ? undefined : key(32));
   const actor = existing ? hash(existing) : undefined;
   try {
-    const account = await accountKey();
+    const account = await accountKey(req);
+    if (op.startsWith("passkey/")) {
+      return await passkeyRequest({ db, request: req, url: origin, owner: account ?? null, body, now: Date.now(),
+        json: response, requireValue(ok: unknown, status: number, message: string) {
+          if (!ok) throw new PasskeyRequestError(message, status);
+        },
+      });
+    }
+    if (op === "saveProfile") {
+      if (!account) return bad("เข้าสู่ระบบก่อนบันทึก", 401);
+      const value = body.profile;
+      if (!validProfile(value)) return bad("ตรวจการตั้งค่าบัญชี");
+      const profile = selectProfile(value);
+      await db.prepare("INSERT INTO room_profiles (owner, settings) VALUES (?, ?) ON CONFLICT(owner) DO UPDATE SET settings=excluded.settings")
+        .bind(account, JSON.stringify(profile)).run();
+      return response({ profile });
+    }
     if (op === "create") {
-      if (!account) return bad("เข้าสู่ระบบด้วย ChatGPT ก่อนสร้างโต๊ะ", 401);
+      if (!account) return bad("เข้าสู่ระบบ Host ก่อนสร้างโต๊ะ", 401);
       const title = nameOf(body.title, 60), options = optionsOf(body);
       if (!title || !options) return bad("ตรวจชื่อโต๊ะและจำนวน Chips เริ่มต้นกับ SB / BB");
       if (typeof body.requestId !== "string" || !/^[a-f0-9-]{36}$/.test(body.requestId)) return bad("เปิดหน้าโต๊ะใหม่ก่อนสร้างโต๊ะ", 409);
-      const id = hash(account + ":" + body.requestId).slice(0, 32), invite = key();
+      const id = hash(account + ":" + body.requestId).slice(0, 32);
       const previous = await readRoom(db, "id", id);
       if (previous?.owner_account === account) return response({ id });
       const state: Snapshot = { title, options, members: {}, game: null, balances: [], receipts: [] };
-      await db.batch([
-        db.prepare("INSERT INTO game_rooms (id,invite,host,owner_account,revision,snapshot,mutation) VALUES (?,?,?, ?,1,?,?) ON CONFLICT(id) DO NOTHING").bind(id, invite, "", account, JSON.stringify(state), key()),
-        db.prepare("INSERT INTO game_role_audit (id,room_id,event,at) SELECT ?, id, ?, ? FROM game_rooms WHERE id=? AND owner_account=? ON CONFLICT(id) DO NOTHING")
-          .bind(id, "host_created", Date.now(), id, account),
-      ]);
-      return response({ id }, 201);
+      for (let attempt = 0; attempt < 8; attempt += 1) {
+        const mutation = key();
+        const [insert] = await db.batch([
+          db.prepare("INSERT INTO game_rooms (id,invite,host,owner_account,revision,snapshot,mutation) VALUES (?,?,?, ?,1,?,?) ON CONFLICT DO NOTHING")
+            .bind(id, makeInvite(), "", account, JSON.stringify(state), mutation),
+          db.prepare("INSERT INTO game_role_audit (id,room_id,event,at) SELECT ?, id, ?, ? FROM game_rooms WHERE id=? AND owner_account=? AND mutation=? ON CONFLICT(id) DO NOTHING")
+            .bind(id, "host_created", Date.now(), id, account, mutation),
+        ]);
+        if (insert.meta.changes) return response({ id }, 201);
+        if ((await readRoom(db, "id", id))?.owner_account === account) return response({ id });
+      }
+      return bad("สร้างรหัสห้องไม่ได้ชั่วคราว กรุณาลองอีกครั้ง", 503);
     }
+    if (op === "join" && !await allowJoinAttempt(db, req)) return bad("ลองรหัสบ่อยเกินไป รอสักครู่แล้วลองอีกครั้ง", 429);
     const room = await readRoom(db, op === "join" ? "invite" : "id", op === "join" ? body.invite : body.table);
     if (!room) return missing();
     const state: Snapshot = JSON.parse(room.snapshot);
@@ -283,6 +348,7 @@ export async function POST(req: Request) {
     if (!await update(db, room, state, event)) return stale();
     return response(projectRoom(room, state, actor, role));
   } catch (error) {
+    if (error instanceof PasskeyRequestError) return bad(error.message, error.status);
     if (error instanceof GameRuleError) return bad(error.message);
     await recordError(db, "room_write");
     return bad("บันทึกข้อมูลไม่สำเร็จ", 500);

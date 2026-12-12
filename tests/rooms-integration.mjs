@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
-import { createHash, randomUUID } from "node:crypto";
+import { createHash, randomUUID, generateKeyPairSync, sign, randomBytes } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import { resolve } from "node:path";
 import { Miniflare } from "miniflare";
+import { encodeCBOR } from "@levischuck/tiny-cbor";
 
 const origin = "http://localhost";
 const root = resolve("dist/server");
@@ -36,6 +37,51 @@ function client(cookie = "", identity = "") {
   };
 }
 
+function authenticator() {
+  const hostName = new URL(origin).hostname;
+  const { publicKey, privateKey } = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
+  const jwk = publicKey.export({ format: 'jwk' });
+  const id = randomBytes(32);
+  const coded = id.toString('base64url');
+  let counter = 0;
+  const hash = data => createHash('sha256').update(data).digest();
+  const client = (type, challenge, actualOrigin) => Buffer.from(JSON.stringify({ type, challenge, origin: actualOrigin }));
+  const authData = flags => {
+    const bytes = Buffer.alloc(37);
+    hash(hostName).copy(bytes);
+    bytes[32] = flags;
+    bytes.writeUInt32BE(counter, 33);
+    return bytes;
+  };
+  return {
+    registration(options) {
+      const key = encodeCBOR(new Map([[1, 2], [3, -7], [-1, 1], [-2, Buffer.from(jwk.x, 'base64url')], [-3, Buffer.from(jwk.y, 'base64url')]]));
+      const size = Buffer.alloc(2);
+      size.writeUInt16BE(id.length);
+      const attestation = encodeCBOR(new Map([
+        ['fmt', 'none'], ['attStmt', new Map()],
+        ['authData', Buffer.concat([authData(0x45), Buffer.alloc(16), size, id, key])],
+      ]));
+      return { id: coded, rawId: coded, type: 'public-key', clientExtensionResults: {},
+        response: {
+          clientDataJSON: client('webauthn.create', options.challenge, origin).toString('base64url'),
+          attestationObject: Buffer.from(attestation).toString('base64url'), transports: ['internal'],
+        } };
+    },
+    assertion(options, actualOrigin = origin) {
+      counter += 1;
+      const data = authData(0x05);
+      const clientData = client('webauthn.get', options.challenge, actualOrigin);
+      const signature = sign('sha256', Buffer.concat([data, hash(clientData)]), privateKey);
+      return { id: coded, rawId: coded, type: 'public-key', clientExtensionResults: {},
+        response: {
+          clientDataJSON: clientData.toString('base64url'),
+          authenticatorData: data.toString('base64url'), signature: signature.toString('base64url'),
+        } };
+    },
+  };
+}
+
 const create = (send, title, requestId = randomUUID(), status = 201) => send("", { op: "create", title, stack: 300, sb: 1, bb: 2, requestId }, status);
 const get = (send, id, status) => send("?table=" + id, undefined, status);
 const action = (send, room, op, args, status) => send("", { table: room.id, revision: room.revision, op, ...args }, status);
@@ -57,6 +103,8 @@ try {
   const [{ id: aId }, { id: bId }] = await Promise.all([create(hostA, "QA Table A", nonce), create(hostB, "QA Table B")]);
   assert.equal((await create(hostA, "QA Table A", nonce, 200)).id, aId);
   let a = await get(hostA, aId), b = await get(hostB, bId);
+  assert.match(a.invite, /^[A-Z][0-9][A-Z][0-9][A-Z][0-9]$/);
+  assert.notEqual(a.invite, b.invite);
   assert.equal(a.role, "Host");
   assert.equal(b.role, "Host");
   const device2A = client("", "owner-A");
@@ -188,6 +236,9 @@ try {
   const oldSnapshot = JSON.stringify({ title: "Legacy QA", members: {}, game: null, balances: [], receipts: [], options: { stack: 300, sb: 1, bb: 2 } });
   await db.prepare("INSERT INTO game_rooms(id,invite,host,revision,snapshot,mutation) VALUES(?,?,?,1,?,?)")
     .bind(oldId, oldInvite, oldHash, oldSnapshot, "legacy-fixture").run();
+  const legacyPlayer = client();
+  await legacyPlayer("", { op: "session" });
+  assert.equal((await join(legacyPlayer, { invite: oldInvite.toUpperCase() }, "Legacy Player")).id, oldId);
   const oldCookie = "__Host-circle-room=" + oldToken;
   const legacy = await get(client(oldCookie), oldId);
   assert.equal(legacy.needsOwnerLink, true);
@@ -198,6 +249,60 @@ try {
   await get(device2B, oldId, 404);
   assert.equal((await get(device2A, oldId)).needsOwnerLink, false);
   assert.equal((await dev("?system=1")).roles.find(row => row.event === "host_account_linked").count, 1);
+  function passkeyClient(identity) {
+    const cookies = new Map();
+    return async (op, credential, status = 200, query = "") => {
+      const headers = new Headers({ origin, "content-type": "application/json", cookie: [...cookies].map(([name, value]) => name + "=" + value).join("; ") });
+      if (identity) {
+        headers.set("oai-authenticated-user-id", identity);
+        headers.set("oai-authenticated-user-email", "verified-fixture@sites.test");
+      }
+      const res = await mf.dispatchFetch(origin + "/api/rooms" + query, {
+        method: op ? "POST" : "GET", headers, body: op && JSON.stringify({ op, credential }),
+      });
+      for (const line of res.headers.getSetCookie()) {
+        const [name, value] = line.split(";")[0].split("=");
+        if (value) cookies.set(name, value);
+        else cookies.delete(name);
+      }
+      const result = await res.json();
+      assert.equal(res.status, status, JSON.stringify(result));
+      return result;
+    };
+  }
+  const device = authenticator();
+  const currentHost = passkeyClient("owner-A");
+  const register = await currentHost("passkey/register-options");
+  await currentHost("passkey/register-finish", device.registration(register));
+  const passkeyHost = passkeyClient();
+  const wrong = await passkeyHost("passkey/login-options");
+  await passkeyHost("passkey/login-finish", device.assertion(wrong, "https://other.example"), 400);
+  const login = await passkeyHost("passkey/login-options");
+  const assertion = device.assertion(login);
+  await passkeyHost("passkey/login-finish", assertion);
+  await passkeyHost("passkey/login-finish", assertion, 400);
+  assert.ok((await passkeyHost(undefined, undefined, 200, "?owned=1")).tables.some(table => table.id === aId));
+  await passkeyHost(undefined, undefined, 404, "?table=" + bId);
+  await passkeyHost("passkey/signout");
+  assert.equal((await passkeyHost(undefined, undefined, 200, "?owned=1")).signedIn, false);
+  const savedProfile = { sound: false, table: "midnight", chips: "contrast", avatar: "heart" };
+  await hostA("", { op: "saveProfile", profile: { ...savedProfile, chipsBalance: 500 } });
+  assert.deepEqual((await device2A("?owned=1")).profile, savedProfile);
+  assert.notDeepEqual((await device2B("?owned=1")).profile, savedProfile);
+  await stranger("", { op: "saveProfile", profile: savedProfile }, 401);
+  await hostA("", { op: "saveProfile", profile: { ...savedProfile, table: "unknown" } }, 400);
+  const googleUnavailable = await mf.dispatchFetch(origin + "/api/rooms/google");
+  assert.equal(googleUnavailable.status, 503);
+  const standalone = passkeyClient();
+  const ownDevice = authenticator();
+  const standaloneOptions = await standalone("passkey/register-options");
+  await standalone("passkey/register-finish", ownDevice.registration(standaloneOptions));
+  assert.deepEqual((await standalone(undefined, undefined, 200, "?owned=1")).tables, []);
+  await db.prepare("DELETE FROM room_join_limits").run();
+  for (let attempt = 0; attempt < 30; attempt += 1) await join(stranger, { invite: "A0A0A0" }, "No match", 404);
+  await join(stranger, { invite: "A0A0A0" }, "No match", 429);
+  console.log("PASS: six-character invites, case-insensitive legacy invites and attempt limit");
+  console.log("PASS: real Passkey signatures, Host ownership continuity, standalone registration, replay, origin and sign-out");
   console.log("PASS: account Host recovery on a fresh client, owned-room lists, cross-room denial, legacy linking and old-cookie revocation");
   console.log("PASS: scoped role matrix, two rooms, simulated unequal all-in and settlement, duplicate submit, Sit Out, next-hand virtual chips, scoped reset and audit redaction");
 } finally {

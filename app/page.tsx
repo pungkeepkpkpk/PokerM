@@ -516,6 +516,7 @@ export default function LedgerPage() {
         <button className="brand" onClick={()=>navigateTab(state?.mode==="admin"?"round":"stats")}>
           <span className="brand-icon" aria-hidden="true">♠</span><span>ยอดเงินในวง</span>
         </button>
+        {home&&!seatInvite&&!pokerEntry&&<a className="outline sign ledger-login" href="/rooms?mode=login"><LogIn aria-hidden="true"/><span>ล็อกอิน</span></a>}
         {!home&&state?.mode==="admin" ? <button className="outline sign" onClick={()=>void perform({action:"logout"})} disabled={busy||saving}><LogOut aria-hidden="true"/><span>ออกจากระบบ</span></button>
         : !home&&state?.mode==="viewer" ? <button className="outline sign" onClick={()=>{setChoosingRole(true);setLoginOpen(false);}}>เลือกบทบาท</button>
         : null}
@@ -532,9 +533,17 @@ export default function LedgerPage() {
         <div className="welcome-cover">
           <div className="table-mark" aria-hidden="true">♠</div>
           <h1>ยอดเงินในวง</h1>
-          <p>จดรายรอบ ดูยอดสุทธิ และสรุปว่าใครต้องโอนให้ใคร</p>
+          <p>จัดวงไพ่จริง ให้ทุกคนเข้าห้องจากมือถือ ใช้ชิปจำลองเดินมือ และดูสรุปยอดหลังเล่น</p>
         </div>
         <div className="welcome-form">
+          {!setupActive&&!loginOpen&&!seatInvite&&!pokerEntry&&<>
+            <h2>เริ่มใช้งาน</h2>
+            <div className="role-options ledger-entry">
+              <a className="role-option ledger-primary" href="/rooms?mode=create"><Plus aria-hidden="true"/><span><strong>สร้างห้อง</strong><small>ตั้งโต๊ะและเชิญเพื่อนด้วย QR</small></span></a>
+              <a className="role-option" href="/rooms?mode=join"><Spade aria-hidden="true"/><span><strong>เข้าร่วมห้อง</strong><small>ใช้รหัสห้อง 6 ตัว เข้าด้วยบัญชีหรือ Guest</small></span></a>
+            </div>
+          </>}
+          <details className="ledger-legacy" open={setupActive||loginOpen||Boolean(seatInvite||pokerEntry)}><summary>เปิดโหมดจดยอดและดูสดเดิม</summary>
           <h2>{setupActive?"สร้างบัญชีแอดมิน":loginOpen?"เข้าสู่ระบบแอดมิน":"เลือกวิธีเข้าใช้งาน"}</h2>
           {setupActive||loginOpen ? <>
             <form onSubmit={submitAccount} className="account-form">
@@ -546,7 +555,9 @@ export default function LedgerPage() {
           </> : <div className="role-options">
             <button className="role-option" disabled={busy} onClick={chooseViewer}><Radio aria-hidden="true"/><span><strong>{seatInvite||pokerEntry?"เข้าที่นั่ง Poker":"ผู้ชม"}</strong><small>{seatInvite||pokerEntry?"เปิดโต๊ะและเลือกที่นั่ง":"ดูสด ดูสถิติและยอดโอน"}</small></span></button>
             <button className="role-option" disabled={busy} onClick={chooseAdmin}><LogIn aria-hidden="true"/><span><strong>แอดมิน</strong><small>เข้าสู่ระบบเพื่อจดและแก้ยอด</small></span></button>
+
           </div>}
+          </details>
         </div>
       </section>}
       {!home&&state&&state.mode!=="guest"&&<div className="game-navigation" data-game={pokerSelected?"poker":"universal"}>

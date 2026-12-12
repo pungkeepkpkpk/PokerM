@@ -1,6 +1,9 @@
 "use client";
 
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import qrcode from "qrcode-generator";
+import { profileDefaults } from "../../lib/room-profile.mjs";
+import { usePasskey } from "../../lib/passkey-browser.mjs";
 import ConfirmAction from "../confirm-action";
 import { money, signed, tone } from "../../lib/ledger-client";
 import styles from "./rooms.module.css";
@@ -20,14 +23,21 @@ type Room = {
   receipts: { id: string; receipt: { closedAt: number; handCount: number; balances: Balance[]; history?: HistoryRow[] } }[];
 };
 type Page = "table" | "dealer" | "stats";
-type Location = { table: string; page: Page };
+type RoomProfile = { sound: boolean; table: string; chips: string; avatar: string };
+type Location = { table: string; page: Page; mode?: string; invite?: string };
+const avatars: Record<string, string> = { spade: "♠", heart: "♥", club: "♣", diamond: "♦" };
 const pages: { id: Page; label: string }[] = [{ id: "table", label: "โต๊ะเล่น" }, { id: "dealer", label: "Dealer" }, { id: "stats", label: "สถิติ" }];
 const initial: Location = { table: "", page: "table" };
 
 function readLocation(): Location {
   const url = new URL(location.href);
   const page = url.searchParams.get("page");
-  return { table: url.searchParams.get("table") ?? "", page: page === "dealer" || page === "stats" ? page : "table" };
+  const mode = url.searchParams.get("mode") ?? "";
+  const linked = new URLSearchParams(url.hash.slice(1)).get("join") ?? "";
+  const valid = /^(?:[a-z][0-9][a-z][0-9][a-z][0-9]|[a-f0-9]{32})$/i.test(linked) ? linked : "";
+  if (valid) sessionStorage.setItem("circle-invite", valid);
+  return { table: url.searchParams.get("table") ?? "", page: page === "dealer" || page === "stats" ? page : "table", mode,
+    invite: mode === "join" ? valid || sessionStorage.getItem("circle-invite") || "" : "" };
 }
 
 class RoomRequestError extends Error {
@@ -58,12 +68,14 @@ function optionData(form: FormData) {
 export default function RoomsPage() {
   const [route, setRoute] = useState(initial);
   const [room, setRoom] = useState<Room | null>(null);
-  const [owner, setOwner] = useState<{ enabled: boolean; signedIn: boolean; tables: { id: string; title: string }[] } | null>(null);
+  const [owner, setOwner] = useState<{ enabled: boolean; signedIn: boolean; google?: boolean; profile?: RoomProfile; chatGPT?: boolean; hasPasskey?: boolean; tables: { id: string; title: string }[] } | null>(null);
   const [loading, setLoading] = useState(true);
   const [offline, setOffline] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [inviteLink, setInviteLink] = useState("");
+  const audioRef = useRef<HTMLAudioElement | null>(null);
   const [wager, setWager] = useState("");
   const [raiseOpen, setRaiseOpen] = useState(false);
   const [winners, setWinners] = useState<Record<number, string[]>>({});
@@ -75,6 +87,7 @@ export default function RoomsPage() {
     const read = () => setRoute(readLocation());
     read();
     setLoading(false);
+    if (new URLSearchParams(location.search).has("authError")) setError("เข้าสู่ระบบด้วย Google ไม่สำเร็จ กรุณาลองอีกครั้ง");
     window.addEventListener("popstate", read);
     window.addEventListener("hashchange", read);
     return () => { window.removeEventListener("popstate", read); window.removeEventListener("hashchange", read); };
@@ -156,10 +169,17 @@ export default function RoomsPage() {
         if (action.op === "create" && !createId.current) createId.current = crypto.randomUUID();
         const data = await request<{ id: string }>("", { ...action, requestId: createId.current });
         createId.current = "";
+        if (action.op === "join") sessionStorage.removeItem("circle-invite");
         go(data.id);
       } else if (room) {
         const data = await request<Room>("", { ...action, table: room.id, revision: room.revision });
         setRoom(current => current?.id === data.id && current.revision <= data.revision ? data : current);
+        if (action.op === "act" && (owner?.profile?.sound ?? true)) {
+          const path = action.move === "fold" ? "/poker-audio/fold-failure.mp3" : "/poker-audio/raise-register.mp3";
+          const audio = audioRef.current ?? (audioRef.current = new Audio());
+          audio.src = path;
+          void audio.play().catch(() => {});
+        }
       }
     } catch (cause) { setError(cause instanceof Error ? cause.message : "ส่งคำขอไม่สำเร็จ"); }
     finally { lock.current = false; setBusy(false); }
@@ -167,6 +187,18 @@ export default function RoomsPage() {
 
   const activeRoom = room?.id === route.table ? room : null;
   const game = activeRoom?.game;
+  const invite = activeRoom?.invite;
+  useEffect(() => {
+    setInviteLink(invite ? new URL("/rooms?mode=join#join=" + encodeURIComponent(invite), window.location.origin).href : "");
+  }, [invite]);
+  const qrData = useMemo(() => {
+    if (!inviteLink) return "";
+    const code = qrcode(0, "M");
+    code.addData(inviteLink);
+    code.make();
+    return code.createDataURL(5, 20);
+  }, [inviteLink]);
+  const profile = owner?.profile ?? profileDefaults;
   const host = activeRoom?.role === "Host";
   const active = game?.phase === "playing" || game?.phase === "showdown";
   const player = game && game.seats[activeRoom?.you ?? -1];
@@ -175,8 +207,42 @@ export default function RoomsPage() {
   const playingPage = route.page === "table";
   const yourTurn = playingPage && Boolean(actions) && !offline;
   const due = playingPage ? actions?.due : activeRoom?.dealerDue;
-  const returnPath = route.table ? "/rooms?" + new URLSearchParams({table: route.table, page: route.page}) : "/rooms";
+  const mode = route.mode || "";
+  const returnPath = route.table ? "/rooms?" + new URLSearchParams({table: route.table, page: route.page}) : "/rooms" + (mode ? "?mode=" + mode : "");
   const signIn = "/signin-with-chatgpt?return_to=" + encodeURIComponent(returnPath);
+  const [supportsPasskey, setSupportsPasskey] = useState(false);
+  useEffect(() => { setSupportsPasskey(Boolean(window.PublicKeyCredential && navigator.credentials)); }, []);
+  async function passkey(mode: "login" | "register" | "signout") {
+    if (lock.current) return;
+    lock.current = true;
+    setBusy(true);
+    setError("");
+    try {
+      if (mode === "signout") {
+        await request("", { op: "passkey/signout" });
+        if (owner?.chatGPT) {
+          window.location.assign("/signout-with-chatgpt?return_to=" + encodeURIComponent("/rooms"));
+          return;
+        }
+      } else {
+        await usePasskey((op: string, body: Record<string, unknown>) => request("", { op, ...body }), mode === "register");
+      }
+      window.location.reload();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "ใช้ Passkey ไม่สำเร็จ");
+    } finally { lock.current = false; setBusy(false); }
+  }
+
+  function hostLogin() {
+    return <div className={styles.buttons}>
+      {supportsPasskey && <><button type="button" className={styles.primary} disabled={busy} onClick={() => void passkey("login")}>เข้าสู่ระบบด้วย Passkey</button>
+        <button type="button" disabled={busy} onClick={() => void passkey("register")}>สร้างบัญชี Host ด้วย Passkey</button></>}
+      {owner?.google && <a className={styles.secondaryLink} href={"/api/rooms/google?mode=" + encodeURIComponent(mode || "login")}>เข้าสู่ระบบด้วย Google</a>}
+      {owner?.chatGPT && <a href={signIn} target="_top">เข้าสู่ระบบด้วย ChatGPT</a>}
+      {!supportsPasskey && !owner?.chatGPT && !owner?.google && <p>เปิดหน้านี้ในเบราว์เซอร์ที่รองรับ Passkey เพื่อเข้าสู่ระบบ Host</p>}
+    </div>;
+  }
+
   const pad = game?.seats.reduce((total, seat) => total + seat.total, 0) ?? 0;
 
   function play(move: "match" | "raise" | "fold", amount?: number) {
@@ -192,17 +258,31 @@ export default function RoomsPage() {
     if (activeRoom) setConfirmation({ title, description, action, revision: activeRoom.revision });
   }
 
+  async function saveProfile(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const fields = new FormData(event.currentTarget);
+    try {
+      const value = { sound: fields.has("sound"), table: String(fields.get("table")), chips: String(fields.get("chips")), avatar: String(fields.get("avatar")) };
+      const result = await request<{ profile: RoomProfile }>("", { op: "saveProfile", profile: value });
+      setOwner(current => current ? { ...current, profile: result.profile } : current);
+      setNotice("บันทึกการตั้งค่าบัญชีแล้ว");
+    } catch (cause) { setError(cause instanceof Error ? cause.message : "บันทึกไม่สำเร็จ"); }
+  }
+
   function join(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const data = new FormData(event.currentTarget);
     void submit({ op: "join", invite: String(data.get("invite")).trim().toLowerCase(), name: data.get("name") });
   }
 
-  return <main className={`${styles.shell} poker-theme poker-workspace`} data-your-turn={yourTurn || undefined} lang="th">
+  return <main className={`${styles.shell} poker-theme poker-workspace`} data-your-turn={yourTurn || undefined} data-table-theme={profile.table} data-chip-theme={profile.chips} lang="th">
     <div className={styles.roomContent}>
     <header className={styles.header}>
-      <button type="button" className={styles.brand} onClick={() => go()} disabled={busy}>♠ ยอดเงินในวง</button>
-      {activeRoom && <span className={styles.role}>{activeRoom.role}</span>}
+      <a className={styles.brand} href="/">♠ ยอดเงินในวง</a>
+      <div className={styles.buttons}>
+        {activeRoom && <span className={styles.role}>{activeRoom.role}</span>}
+        <a className={styles.secondaryLink} href="/rooms?mode=login">{owner?.signedIn ? (avatars[profile.avatar] ?? "♠") + " บัญชี" : "ล็อกอิน"}</a>
+      </div>
     </header>
     {confirmation && <ConfirmAction title={confirmation.title} description={confirmation.description} label="ยืนยัน" danger={confirmation.action.op !== "act"}
       onCancel={() => setConfirmation(null)} onConfirm={() => { setConfirmation(null); void submit(confirmation.action, confirmation.revision); }} />}
@@ -210,29 +290,43 @@ export default function RoomsPage() {
     {notice && <p role="status">{notice}</p>}
     {loading && !activeRoom ? <p role="status">กำลังโหลด…</p> : route.table && !activeRoom ? <section className={styles.panel}>
       <h1>เข้าโต๊ะไม่ได้</h1><p>ตรวจลิงก์หรือใช้ชื่อและรหัสเชิญเพื่อเข้าที่นั่ง</p>
-      {owner?.enabled && !owner.signedIn && <a href={signIn} target="_top">เข้าสู่ระบบเพื่อกู้สิทธิ์ Host</a>}
+      {owner?.enabled && !owner.signedIn && hostLogin()}
       <button type="button" onClick={() => go()}>กลับหน้าเข้าโต๊ะ</button>
     </section> : !activeRoom ? <>
-      <section className={`hero ${styles.hero}`}><h1>Poker</h1><p>สร้างโต๊ะหรือเข้าร่วมด้วยชิปจำลอง</p></section>
+      <section className={`hero ${styles.hero}`}><h1>{mode === "create" ? "สร้างห้อง" : mode === "join" ? "เข้าร่วมห้อง" : mode === "login" ? "บัญชี Poker" : "ห้อง Poker"}</h1>
+        <p>{mode === "create" ? "ตั้งค่าชิปเริ่มต้นและ Blind ก่อนส่ง QR ให้ผู้เล่น" : mode === "join" ? "ใช้รหัสจาก Host แล้วเลือกชื่อที่ใช้บนโต๊ะ" : mode === "login" ? "เข้าสู่ระบบเพื่อสร้างห้องและเก็บการตั้งค่าของคุณ" : "สร้างโต๊ะหรือเข้าร่วมด้วยชิปจำลอง"}</p>
+      </section>
       <div className={styles.grid}>
-        <section className={styles.panel}><h2>สร้างโต๊ะ</h2>
-          <form onSubmit={event => { event.preventDefault(); const data = new FormData(event.currentTarget); void submit({ op: "create", title: data.get("title"), ...optionData(data) }); }}>
+        {(!mode || mode === "create") && <section className={styles.panel}><h2>{owner?.signedIn ? "ตั้งค่าโต๊ะ" : "ล็อกอินก่อนสร้างห้อง"}</h2>
+          {owner?.signedIn ? <form onSubmit={event => { event.preventDefault(); const data = new FormData(event.currentTarget); void submit({ op: "create", title: data.get("title"), ...optionData(data) }); }}>
             <label>ชื่อโต๊ะ<input name="title" maxLength={60} required /></label>
             <OptionsFields options={{ stack: 300, sb: 1, bb: 2 }} />
-            {owner?.signedIn ? <button className={styles.primary} disabled={busy}>สร้างโต๊ะ</button>
-              : owner?.enabled ? <a href={signIn} target="_top">เข้าสู่ระบบด้วย ChatGPT เพื่อสร้างโต๊ะ</a>
-              : <p role="status">การสร้างโต๊ะต้องใช้บัญชี ChatGPT ที่ยืนยันแล้ว</p>}
-          </form>
-        </section>
-        <section className={styles.panel}><h2>เข้าโต๊ะ</h2>
+            <button className={styles.primary} disabled={busy}>สร้างห้อง</button>
+          </form> : owner?.enabled ? hostLogin() : <p role="status">กำลังตรวจสถานะบัญชี…</p>}
+        </section>}
+        {(!mode || mode === "join") && <section className={styles.panel}><h2>{owner?.signedIn ? "เข้าด้วยบัญชี" : "เข้าด้วย Guest"}</h2>
           <form onSubmit={join}>
-            <label>รหัสเชิญ<input name="invite" autoCapitalize="none" autoComplete="off" required maxLength={32} /></label>
+            <label>รหัสเชิญ<input key={route.invite || "manual"} name="invite" defaultValue={route.invite || ""} autoCapitalize="characters" spellCheck={false} autoComplete="off" required maxLength={32} placeholder="เช่น A1B2C3" /></label>
             <label>ชื่อที่ใช้เล่น<input name="name" maxLength={30} required /></label>
-            <button className={styles.primary} disabled={busy}>เข้าที่นั่ง</button>
+            <button className={styles.primary} disabled={busy}>{owner?.signedIn ? "เข้าร่วมห้อง" : "เข้าร่วมแบบ Guest"}</button>
           </form>
-        </section>
+          {owner?.enabled && !owner.signedIn && <details><summary>สมัครบัญชีหรือเข้าสู่ระบบ</summary>{hostLogin()}</details>}
+        </section>}
+        {mode === "login" && !owner?.signedIn && <section className={styles.panel}><h2>ล็อกอินหรือสร้างบัญชี</h2>{owner?.enabled ? hostLogin() : <p>กำลังตรวจสถานะบัญชี…</p>}</section>}
       </div>
-      {owner?.signedIn && <section className={styles.panel}><h2>โต๊ะของฉัน</h2>
+      {owner?.signedIn && mode !== "join" && <section className={styles.panel}>
+        <h2>{mode === "login" ? "ตั้งค่าบัญชี" : "โต๊ะของฉัน"}</h2>
+        {mode === "login" && <form className={styles.profileForm} onSubmit={saveProfile}>
+          <div className={styles.fields}>
+            <label>ธีมโต๊ะ<select name="table" defaultValue={profile.table} key={"table-" + profile.table}><option value="classic">เขียวคลาสสิก</option><option value="midnight">น้ำเงินเข้ม</option><option value="wine">แดงไวน์</option></select></label>
+            <label>ธีมชิป<select name="chips" defaultValue={profile.chips} key={"chips-" + profile.chips}><option value="classic">คลาสสิก</option><option value="contrast">สีตัดชัด</option></select></label>
+            <label>สัญลักษณ์ผู้เล่น<select name="avatar" defaultValue={profile.avatar} key={"avatar-" + profile.avatar}><option value="spade">♠ โพดำ</option><option value="heart">♥ โพแดง</option><option value="club">♣ ดอกจิก</option><option value="diamond">♦ ข้าวหลามตัด</option></select></label>
+          </div>
+          <label className={styles.soundLabel}><input name="sound" type="checkbox" defaultChecked={profile.sound} key={String(profile.sound)} /> เสียงประกอบตอนเล่น</label>
+          <button className={styles.primary}>บันทึกการตั้งค่า</button>
+        </form>}
+        <div className={styles.buttons}>{supportsPasskey && <button type="button" disabled={busy} onClick={() => void passkey("register")}>{owner.hasPasskey ? "เพิ่ม Passkey สำรอง" : "เพิ่ม Passkey"}</button>}
+          <button type="button" disabled={busy} onClick={() => void passkey("signout")}>ออกจากระบบ Host</button></div>
         {owner.tables.length ? <div className={styles.buttons}>{owner.tables.map(table => <button type="button" key={table.id} onClick={() => go(table.id)}>{table.title}</button>)}</div> : <p>ยังไม่มีโต๊ะในบัญชีนี้</p>}
       </section>}
     </> : <>
@@ -275,7 +369,7 @@ export default function RoomsPage() {
                 data-move={action} data-sitting-out={seat.sittingOut || undefined} aria-current={game.turn === i ? "true" : undefined}>
                 <div className="poker-seat-content">
                   <div className="poker-seat-info">
-                    <strong>{i + 1}. {seat.name}{route.page === "table" && activeRoom.you === i ? " (คุณ)" : ""}</strong>
+                    <strong>{i + 1}. {activeRoom.you === i && owner?.signedIn ? (avatars[profile.avatar] ?? "♠") + " " : ""}{seat.name}{route.page === "table" && activeRoom.you === i ? " (คุณ)" : ""}</strong>
                     {game.turn === i && <small>ถึงตา</small>}
                     {seat.sittingOut && <small>{active && seat.in ? "พักมือถัดไป" : "Sit Out"}</small>}
                   </div>
@@ -317,15 +411,23 @@ export default function RoomsPage() {
           <h2>จัดการโต๊ะ</h2>
           {activeRoom.needsOwnerLink && (owner?.signedIn
             ? <button type="button" disabled={unavailable} onClick={() => confirm("ผูกบัญชี Host?", "เครื่องอื่นที่ลงชื่อเข้าใช้บัญชีนี้จะจัดการโต๊ะนี้ได้", { op: "linkOwner" })}>ผูกบัญชี Host</button>
-            : owner?.enabled && <a href={signIn} target="_top">เข้าสู่ระบบเพื่อผูกบัญชี Host</a>)}
+            : owner?.enabled && hostLogin())}
           {activeRoom.invite && <>
-            <label>รหัสเชิญ<input readOnly value={activeRoom.invite} /></label>
+            <details className={styles.inviteCard} open={!game || undefined}>
+              <summary>เชิญผู้เล่นเข้าห้อง</summary>
+              <p>รหัสห้อง <strong className={styles.roomCode}>{activeRoom.invite}</strong></p>
+              {qrData && <img src={qrData} width={190} height={190} alt="QR สำหรับเข้าห้อง Poker" />}
+              {inviteLink && <label>ลิงก์เข้าห้อง<input readOnly value={inviteLink} onFocus={event => event.currentTarget.select()} /></label>}
+            </details>
             <div className={styles.buttons}>
               <button type="button" onClick={async () => {
-                const url = new URL(location.pathname, location.origin);
-                try { await navigator.clipboard.writeText(`${url.href}\nรหัสเชิญ: ${activeRoom.invite}`); setNotice("คัดลอกลิงก์และรหัสเชิญแล้ว"); }
-                catch { setError("คัดลอกลิงก์ไม่ได้ ใช้รหัสเชิญด้านบน"); }
-              }}>คัดลอกลิงก์และรหัสเชิญ</button>
+                try { await navigator.clipboard.writeText(inviteLink); setNotice("คัดลอกลิงก์เข้าห้องแล้ว"); }
+                catch { setError("คัดลอกไม่ได้ เลือกข้อความในช่องลิงก์เข้าห้อง"); }
+              }}>คัดลอกลิงก์</button>
+              <button type="button" onClick={async () => {
+                try { await navigator.clipboard.writeText(activeRoom.invite ?? ""); setNotice("คัดลอกรหัสห้องแล้ว"); }
+                catch { setError("คัดลอกไม่ได้ ใช้รหัสห้องด้านบน"); }
+              }}>คัดลอกรหัส</button>
               {!activeRoom.seat && <details><summary>เข้าที่นั่งด้วย</summary><form onSubmit={event => {
                 event.preventDefault(); void submit({ op: "join", invite: activeRoom.invite, name: new FormData(event.currentTarget).get("name") });
               }}><label>ชื่อที่ใช้เล่น<input name="name" maxLength={30} required /></label><button disabled={unavailable}>เข้าที่นั่ง</button></form></details>}

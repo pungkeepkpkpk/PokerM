@@ -818,3 +818,16 @@ body:has(.poker-workspace[data-your-turn="true"]) { background:#ffe6a2; }
 .poker-join-link summary { min-height:38px; align-content:center; }
 .poker-recovery-card { margin-top:8px; border:1px solid var(--line); padding:12px; border-radius:12px; }
 .poker-recovery-card .seat-qr { width:min(100%,14rem); }
+
+a.role-option {
+  color: inherit;
+  text-decoration: none;
+}
+
+.ledger-login { justify-self: end; display: inline-flex; gap: 6px; align-items: center; text-decoration: none; }
+.ledger-entry { margin-top: 10px; }
+.ledger-entry .ledger-primary { background: var(--green); color: #fff; border-color: var(--green); }
+.ledger-entry .ledger-primary:hover { background: #143f2e; }
+.ledger-entry .ledger-primary small, .ledger-entry .ledger-primary svg { color: #e8f6ee; }
+.ledger-legacy { margin-top: 18px; }
+.ledger-legacy h2 { margin-top: 12px; }
