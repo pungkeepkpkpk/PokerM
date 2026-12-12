@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import qrcode from "qrcode-generator";
+import ProfileStudio, { PlayerAvatar, type RoomProfile } from "./profile-studio";
 import { profileDefaults } from "../../lib/room-profile.mjs";
 import { usePasskey } from "../../lib/passkey-browser.mjs";
 import ConfirmAction from "../confirm-action";
@@ -23,7 +24,6 @@ type Room = {
   receipts: { id: string; receipt: { closedAt: number; handCount: number; balances: Balance[]; history?: HistoryRow[] } }[];
 };
 type Page = "table" | "dealer" | "stats";
-type RoomProfile = { sound: boolean; table: string; chips: string; avatar: string };
 type Location = { table: string; page: Page; mode?: string; invite?: string };
 const avatars: Record<string, string> = { spade: "♠", heart: "♥", club: "♣", diamond: "♦" };
 const pages: { id: Page; label: string }[] = [{ id: "table", label: "โต๊ะเล่น" }, { id: "dealer", label: "Dealer" }, { id: "stats", label: "สถิติ" }];
@@ -258,11 +258,10 @@ export default function RoomsPage() {
     if (activeRoom) setConfirmation({ title, description, action, revision: activeRoom.revision });
   }
 
-  async function saveProfile(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const fields = new FormData(event.currentTarget);
+  async function saveProfile(value: RoomProfile) {
+    setError("");
+    setNotice("");
     try {
-      const value = { sound: fields.has("sound"), table: String(fields.get("table")), chips: String(fields.get("chips")), avatar: String(fields.get("avatar")) };
       const result = await request<{ profile: RoomProfile }>("", { op: "saveProfile", profile: value });
       setOwner(current => current ? { ...current, profile: result.profile } : current);
       setNotice("บันทึกการตั้งค่าบัญชีแล้ว");
@@ -294,7 +293,7 @@ export default function RoomsPage() {
       <button type="button" onClick={() => go()}>กลับหน้าเข้าโต๊ะ</button>
     </section> : !activeRoom ? <>
       <section className={`hero ${styles.hero}`}><h1>{mode === "create" ? "สร้างห้อง" : mode === "join" ? "เข้าร่วมห้อง" : mode === "login" ? "บัญชี Poker" : "ห้อง Poker"}</h1>
-        <p>{mode === "create" ? "ตั้งค่าชิปเริ่มต้นและ Blind ก่อนส่ง QR ให้ผู้เล่น" : mode === "join" ? "ใช้รหัสจาก Host แล้วเลือกชื่อที่ใช้บนโต๊ะ" : mode === "login" ? "เข้าสู่ระบบเพื่อสร้างห้องและเก็บการตั้งค่าของคุณ" : "สร้างโต๊ะหรือเข้าร่วมด้วยชิปจำลอง"}</p>
+        <p>{mode === "create" ? "ตั้งค่าชิปเริ่มต้นและ Blind ก่อนส่ง QR ให้ผู้เล่น" : mode === "join" ? "ใช้รหัสจาก Host แล้วเลือกชื่อที่ใช้บนโต๊ะ" : mode === "login" ? owner?.signedIn ? "ปรับสกินและธีมที่ใช้กับบัญชีของคุณ" : "เข้าสู่ระบบเพื่อสร้างห้องและเก็บการตั้งค่าของคุณ" : "สร้างโต๊ะหรือเข้าร่วมด้วยชิปจำลอง"}</p>
       </section>
       <div className={styles.grid}>
         {(!mode || mode === "create") && <section className={styles.panel}><h2>{owner?.signedIn ? "ตั้งค่าโต๊ะ" : "ล็อกอินก่อนสร้างห้อง"}</h2>
@@ -316,15 +315,7 @@ export default function RoomsPage() {
       </div>
       {owner?.signedIn && mode !== "join" && <section className={styles.panel}>
         <h2>{mode === "login" ? "ตั้งค่าบัญชี" : "โต๊ะของฉัน"}</h2>
-        {mode === "login" && <form className={styles.profileForm} onSubmit={saveProfile}>
-          <div className={styles.fields}>
-            <label>ธีมโต๊ะ<select name="table" defaultValue={profile.table} key={"table-" + profile.table}><option value="classic">เขียวคลาสสิก</option><option value="midnight">น้ำเงินเข้ม</option><option value="wine">แดงไวน์</option></select></label>
-            <label>ธีมชิป<select name="chips" defaultValue={profile.chips} key={"chips-" + profile.chips}><option value="classic">คลาสสิก</option><option value="contrast">สีตัดชัด</option></select></label>
-            <label>สัญลักษณ์ผู้เล่น<select name="avatar" defaultValue={profile.avatar} key={"avatar-" + profile.avatar}><option value="spade">♠ โพดำ</option><option value="heart">♥ โพแดง</option><option value="club">♣ ดอกจิก</option><option value="diamond">♦ ข้าวหลามตัด</option></select></label>
-          </div>
-          <label className={styles.soundLabel}><input name="sound" type="checkbox" defaultChecked={profile.sound} key={String(profile.sound)} /> เสียงประกอบตอนเล่น</label>
-          <button className={styles.primary}>บันทึกการตั้งค่า</button>
-        </form>}
+        {mode === "login" && <ProfileStudio profile={profile} onSave={saveProfile}/>}
         <div className={styles.buttons}>{supportsPasskey && <button type="button" disabled={busy} onClick={() => void passkey("register")}>{owner.hasPasskey ? "เพิ่ม Passkey สำรอง" : "เพิ่ม Passkey"}</button>}
           <button type="button" disabled={busy} onClick={() => void passkey("signout")}>ออกจากระบบ Host</button></div>
         {owner.tables.length ? <div className={styles.buttons}>{owner.tables.map(table => <button type="button" key={table.id} onClick={() => go(table.id)}>{table.title}</button>)}</div> : <p>ยังไม่มีโต๊ะในบัญชีนี้</p>}
@@ -369,7 +360,7 @@ export default function RoomsPage() {
                 data-move={action} data-sitting-out={seat.sittingOut || undefined} aria-current={game.turn === i ? "true" : undefined}>
                 <div className="poker-seat-content">
                   <div className="poker-seat-info">
-                    <strong>{i + 1}. {activeRoom.you === i && owner?.signedIn ? (avatars[profile.avatar] ?? "♠") + " " : ""}{seat.name}{route.page === "table" && activeRoom.you === i ? " (คุณ)" : ""}</strong>
+                    <strong>{activeRoom.you === i && owner?.signedIn && <PlayerAvatar skin={profile.avatar} small/>}{i + 1}. {seat.name}{route.page === "table" && activeRoom.you === i ? " (คุณ)" : ""}</strong>
                     {game.turn === i && <small>ถึงตา</small>}
                     {seat.sittingOut && <small>{active && seat.in ? "พักมือถัดไป" : "Sit Out"}</small>}
                   </div>

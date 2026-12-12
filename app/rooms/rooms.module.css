@@ -93,8 +93,8 @@
 .inviteCard img { display:block; max-width:100%; height:auto; margin:8px auto; }
 .roomCode { color:#15365f; letter-spacing:.18em; font-size:1.25rem; overflow-wrap:anywhere; }
 .profileForm { margin-bottom:14px; }
-.soundLabel { display:flex; align-items:center; gap:8px; margin:10px 0; }
-.soundLabel input { width:18px; min-height:auto; }
+.panel .soundLabel { display:flex; align-items:center; gap:8px; margin:10px 0; }
+.panel .soundLabel input { width:18px; min-height:auto; height:18px; margin:0; accent-color:#2a5783; }
 .shell[data-table-theme="midnight"] :global(.poker-center) { background:radial-gradient(ellipse at 50% 28%,#294d81,#102747 87%); }
 .shell[data-table-theme="wine"] :global(.poker-center) { background:radial-gradient(ellipse at 50% 28%,#894254,#421624 87%); }
 .shell[data-chip-theme="contrast"] :global(.poker-value-stack) { --chip-face:#11652f; --chip-side:#063b1a; }
@@ -104,4 +104,35 @@
 .shell a.brand {
   display:inline-flex; align-items:center; min-height:40px; padding:6px 11px;
   border:1px solid #183858; border-radius:9px; text-decoration:none;
+}
+
+.studioGrid { display:grid; grid-template-columns:minmax(155px,.7fr) minmax(0,1.3fr); gap:clamp(14px,3vw,25px); align-items:start; }
+.studioPreview { background:#eaf1f8; border:1px solid #d4e0ec; border-radius:16px; padding:16px; text-align:center; }
+.studioPreview p { margin:10px 0 0; color:#3d5870; font-size:.9rem; }
+.previewFelt { display:grid; place-content:center; justify-items:center; gap:15px; min-height:150px; border:5px solid #292a2c; border-radius:42%; background:radial-gradient(ellipse at 50% 25%,#287958,#103f30 85%); box-shadow:inset 0 0 0 2px #bc955c,0 5px 8px #26384424; }
+.studioPreview[data-table-theme="midnight"] .previewFelt { background:radial-gradient(ellipse at 50% 25%,#355c94,#112747 85%); }
+.studioPreview[data-table-theme="wine"] .previewFelt { background:radial-gradient(ellipse at 50% 25%,#95445a,#441826 85%); }
+.studioPreview[data-chip-theme="contrast"] :global(.poker-value-stack) { --chip-face:#906400; --chip-side:#594000; }
+.studioPreview[data-chip-theme="contrast"] :global(.poker-value-stack[data-value="5"]) { --chip-face:#813abd; --chip-side:#56228a; }
+.studioControls { min-width:0; }
+.skinFieldset { border:0; padding:0; margin:0 0 15px; min-width:0; }
+.skinFieldset legend { font-weight:750; margin-bottom:8px; }
+.skinOptions { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:6px; }
+.skinCard { position:relative; min-width:0; display:grid; justify-items:center; align-content:center; gap:5px; min-height:78px; border:1px solid #d6e1ed; border-radius:11px; padding:5px; text-align:center; background:#f8fafc; font-size:.8rem; cursor:pointer; overflow-wrap:anywhere; }
+.skinCard input { position:absolute; inset:0; opacity:0; height:100%; width:100%; margin:0; cursor:pointer; }
+.skinCard:has(input:checked) { background:#e7f1fb; border-color:#2a5783; box-shadow:inset 0 0 0 1px #2a5783; }
+.skinCard:has(input:focus-visible) { outline:2px solid #0f5287; outline-offset:2px; }
+.playerAvatar { --skin:#568ec3; --shadow:#28486b; --face:#ffdfa2; display:inline-grid; place-items:center; width:66px; aspect-ratio:1; border-radius:19px; background:linear-gradient(145deg,var(--skin),var(--shadow)); box-shadow:inset 0 0 0 1px #fff6,0 5px 10px #0815284a; color:var(--shadow); vertical-align:middle; }
+.playerAvatar[data-skin="heart"] { --skin:#e48498; --shadow:#743146; --face:#ffe1c3; }
+.playerAvatar[data-skin="club"] { --skin:#83c998; --shadow:#245a45; --face:#ffe0aa; }
+.playerAvatar[data-skin="diamond"] { --skin:#f0bf62; --shadow:#755322; --face:#fff0be; }
+.avatarFace { width:65%; height:59%; position:relative; border-radius:45% 45% 38% 38%; background:var(--face); box-shadow:inset 0 -3px #0002; }
+.avatarEyes { width:11%; aspect-ratio:1; border-radius:50%; position:absolute; left:28%; top:43%; background:currentColor; box-shadow:.95em 0 currentColor; font-size:clamp(.56rem,2.2vw,.87rem); }
+.avatarSuit { position:absolute; top:-25%; inset-inline-end:-15%; display:grid; place-items:center; width:39%; aspect-ratio:1; border-radius:50%; background:#fff9e7; color:var(--shadow); font-size:12px; }
+.playerAvatar[data-small] { width:30px; border-radius:8px; margin-inline-end:4px; box-shadow:inset 0 0 0 1px #fff5; }
+.playerAvatar[data-small] .avatarEyes { box-shadow:.48em 0 currentColor; }
+.playerAvatar[data-small] .avatarSuit { font-size:8px; }
+@media(max-width:580px) {
+  .studioGrid { grid-template-columns:1fr; }
+  .previewFelt { width:min(100%,220px); margin:auto; min-height:124px; }
 }
