@@ -23,7 +23,9 @@ type Room = {
   pots: { amount: number; eligible: number[]; refund: number | null }[];
   history: Hand[]; balances: Balance[];
   receipts: { id: string; receipt: Receipt }[];
-  clock?: { minutes: number; startedAt?: number }; canUndo?: boolean;
+  clock?: { minutes: number; startedAt?: number; elapsed?: number }; canUndo?: boolean;
+  turnToken?: string; entry?: "open" | "approval" | "locked"; pending?: { id: string; name: string }[];
+  recoveryCode?: string;
 };
 type Page = "table" | "dealer" | "stats";
 type Location = { table: string; page: Page; mode?: string; invite?: string };
@@ -75,9 +77,13 @@ export default function RoomsPage() {
   const [guide, setGuide] = useState(false);
   const [loading, setLoading] = useState(true);
   const [offline, setOffline] = useState(false);
+  const [pendingApproval, setPendingApproval] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [recovery, setRecovery] = useState<{ table: string; name: string; code: string } | null>(null);
+  const roomRef = useRef<Room | null>(null);
+  useEffect(() => { roomRef.current = room; }, [room]);
   const [inviteLink, setInviteLink] = useState("");
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const [wager, setWager] = useState("");
@@ -108,6 +114,8 @@ export default function RoomsPage() {
     history.pushState(null, "", url);
     setNotice("");
     setError("");
+    setPendingApproval(false);
+    setRecovery(null);
     setRoute({ table, page });
   }
 
@@ -124,9 +132,15 @@ export default function RoomsPage() {
       window.clearTimeout(timer);
       pending = true;
       try {
-        const next = await request<Room>("?table=" + encodeURIComponent(route.table), undefined, controller.signal);
+        const current = roomRef.current;
+        const query = new URLSearchParams({ table: route.table });
+        if (current?.id === route.table) {
+          query.set("since", String(current.revision));
+          query.set("role", current.role);
+        }
+        const next = await request<Room | { unchanged: true }>("?" + query, undefined, controller.signal);
         if (controller.signal.aborted) return;
-        setRoom(current => current && current.revision > next.revision ? current : next);
+        if (!("unchanged" in next)) setRoom(current => current?.id === next.id && current.revision > next.revision ? current : next);
         setOffline(false);
       } catch (error) {
         if (!controller.signal.aborted) {
@@ -174,16 +188,27 @@ export default function RoomsPage() {
     setError("");
     setNotice("");
     try {
-      if (action.op === "create" || action.op === "join") {
-        if (action.op === "join") await request("", { op: "session" });
+      if (action.op === "create" || action.op === "join" || action.op === "recoverMember") {
+        if (action.op !== "create") await request("", { op: "session" });
         if (action.op === "create" && !createId.current) createId.current = crypto.randomUUID();
-        const data = await request<{ id: string }>("", { ...action, requestId: createId.current });
+        const data = await request<{ id?: string; pending?: boolean }>("", { ...action, requestId: createId.current });
+        if (data.pending) {
+          setPendingApproval(true);
+          setNotice("ส่งคำขอแล้ว เมื่อ Host อนุมัติ ให้กดตรวจสถานะเพื่อเข้าโต๊ะ");
+          return;
+        }
+        if (!data.id) throw new Error("เข้าโต๊ะไม่สำเร็จ");
         createId.current = "";
         if (action.op === "join") sessionStorage.removeItem("circle-invite");
         go(data.id);
       } else if (room) {
         const data = await request<Room>("", { ...action, table: room.id, revision: room.revision });
         setRoom(current => current?.id === data.id && current.revision <= data.revision ? data : current);
+        if (action.op === "rotateInvite") setNotice("เปลี่ยนรหัสแล้ว แชร์รหัสหรือ QR ใหม่ให้เพื่อน");
+        if (action.op === "approveJoin") setNotice("อนุมัติแล้ว ผู้เล่นกดตรวจสถานะเพื่อเข้าโต๊ะได้");
+        if (action.op === "setEntry") setNotice("บันทึกการรับผู้เล่นแล้ว");
+        if (action.op === "rejectJoin") setNotice("นำคำขอออกแล้ว");
+        if (data.recoveryCode) setRecovery({ table: data.id, name: String(action.name), code: data.recoveryCode });
         if (action.op === "archive") go(data.id, "stats");
         if (action.op === "act" && (owner?.profile?.sound ?? true)) {
           const path = action.move === "fold" ? "/poker-audio/fold-failure.mp3" : "/poker-audio/raise-register.mp3";
@@ -217,6 +242,7 @@ export default function RoomsPage() {
   const unavailable = busy || offline;
   const playingPage = route.page === "table";
   const yourTurn = playingPage && Boolean(actions) && !offline;
+  const showDock = playingPage && Boolean(actions && player);
   const due = playingPage ? actions?.due : activeRoom?.dealerDue;
   const mode = route.mode || "";
   const accountView = mode === "login" || mode === "cosmetics";
@@ -260,7 +286,7 @@ export default function RoomsPage() {
 
   function play(move: "match" | "raise" | "fold", amount?: number) {
     if (!activeRoom || !player || !actions || unavailable) return;
-    const action = { op: "act", move, amount };
+    const action = { op: "act", move, amount, turnToken: activeRoom.turnToken };
     const chips = move === "match" ? actions.due : (amount ?? 0) - player.bet;
     if (move !== "fold" && chips === player.stack) {
       setConfirmation({ title: move === "match" ? `Call ${chips} Chips?` : `All-in ${chips} Chips?`, description: "ใช้ Chips จำลองที่เหลือทั้งหมดในมือนี้", action, revision: activeRoom.revision });
@@ -314,9 +340,9 @@ export default function RoomsPage() {
       <button type="button" onClick={() => { setGuide(false); try { localStorage.setItem("pokerm-room-guide", "1"); } catch {} }}>เข้าใจแล้ว</button>
     </section>}
     {confirmation && <ConfirmAction title={confirmation.title} description={confirmation.description} label="ยืนยัน" danger={confirmation.action.op !== "act"}
-      onCancel={() => setConfirmation(null)} onConfirm={() => { setConfirmation(null); void submit(confirmation.action, confirmation.revision); }} />}
-    {error && <p className={styles.error} role="alert">{error}</p>}
-    {notice && <p role="status">{notice}</p>}
+      onCancel={() => setConfirmation(null)} onConfirm={() => { setConfirmation(null); void submit(confirmation.action, confirmation.action.op === "act" && confirmation.action.turnToken ? undefined : confirmation.revision); }} />}
+    {!showDock && error && <p className={styles.feedback} data-kind="error" role="alert">⚠ {error}</p>}
+    {!showDock && <div role="status">{notice ? <p className={styles.feedback} data-kind={pendingApproval ? "waiting" : "success"}>{notice}</p> : busy ? <p className={styles.feedback} data-kind="waiting">กำลังส่งคำสั่ง…</p> : null}</div>}
     {loading && !activeRoom ? <section className={`${styles.panel} ${styles.skeleton}`} role="status" aria-label="กำลังโหลดโต๊ะ"><span /><span /><span /></section> : route.table && !activeRoom ? <section className={styles.panel}>
       <h1>เข้าโต๊ะไม่ได้</h1><p>ตรวจลิงก์หรือใช้ชื่อและรหัสเชิญเพื่อเข้าที่นั่ง</p>
       {owner?.enabled && !owner.signedIn && hostLogin()}
@@ -327,23 +353,33 @@ export default function RoomsPage() {
       </section>
       <div className={styles.grid}>
         {(!mode || mode === "create") && <section className={styles.panel}><h2>{owner?.signedIn ? "ตั้งค่าโต๊ะ" : "ล็อกอินก่อนสร้างห้อง"}</h2>
-          {owner?.signedIn ? <form onSubmit={event => { event.preventDefault(); const data = new FormData(event.currentTarget); void submit({ op: "create", title: data.get("title"), ...optionData(data), blindMinutes: Number(data.get("blindMinutes")) }); }}>
+          {owner?.signedIn ? <form onSubmit={event => { event.preventDefault(); const data = new FormData(event.currentTarget); void submit({ op: "create", title: data.get("title"), ...optionData(data), blindMinutes: Number(data.get("blindMinutes")), blindGrowth: Number(data.get("blindGrowth")) }); }}>
             <label>ชื่อโต๊ะ<input name="title" maxLength={60} required /></label>
             <details><summary>ปรับชิปและบลายด์ · 300 Chips, SB 1 / BB 2</summary>
               <OptionsFields options={{ stack: 300, sb: 1, bb: 2 }} />
-              <label>เพิ่มบลายด์เป็นสองเท่าทุก<select name="blindMinutes" defaultValue="0">
+              <label>เพิ่มบลายด์ทุก<select name="blindMinutes" defaultValue="0">
                 <option value="0">ปิด · บลายด์คงที่</option><option value="5">5 นาที</option><option value="10">10 นาที</option><option value="15">15 นาที</option><option value="20">20 นาที</option>
               </select></label>
+              <label>เพิ่มบลายด์ต่อระดับ<select name="blindGrowth" defaultValue="100"><option value="50">50%</option><option value="100">100%</option></select></label>
             </details>
-            <button className={styles.primary} disabled={busy}>สร้างห้อง</button>
+            <button className={styles.primary} disabled={busy}>{busy ? "กำลังสร้างโต๊ะ…" : "สร้างโต๊ะ"}</button>
           </form> : owner?.enabled ? hostLogin() : <p role="status">กำลังตรวจสถานะบัญชี…</p>}
         </section>}
         {(!mode || mode === "join") && <section className={styles.panel}><h2>{owner?.signedIn ? "เข้าด้วยบัญชี" : "เข้าด้วย Guest"}</h2>
           <form onSubmit={join}>
             <label>รหัสเชิญ<input key={route.invite || "manual"} name="invite" defaultValue={route.invite || ""} autoCapitalize="characters" spellCheck={false} autoComplete="off" required maxLength={32} placeholder="เช่น A1B2C3" /></label>
             <label>ชื่อที่ใช้เล่น<input name="name" maxLength={30} required /></label>
-            <button className={styles.primary} disabled={busy}>{owner?.signedIn ? "เข้าร่วมห้อง" : "เข้าร่วมแบบ Guest"}</button>
+            <button className={styles.primary} disabled={busy}>{busy ? "กำลังตรวจสิทธิ์…" : pendingApproval ? "ตรวจสถานะคำขอ" : owner?.signedIn ? "เข้าร่วมโต๊ะ" : "เข้าร่วมแบบ Guest"}</button>
           </form>
+          <details><summary>กู้ที่นั่งเดิม</summary>
+            <form onSubmit={event => {
+              event.preventDefault();
+              void submit({ op: "recoverMember", recovery: new FormData(event.currentTarget).get("recovery") });
+            }}>
+              <label>รหัสกู้ที่นั่งจาก Host<input name="recovery" type="password" maxLength={81} autoComplete="off" required /></label>
+              <button disabled={busy}>กู้ที่นั่ง</button>
+            </form>
+          </details>
           {owner?.enabled && !owner.signedIn && <details><summary>สมัครบัญชีหรือเข้าสู่ระบบ</summary>{hostLogin()}</details>}
         </section>}
         {(accountView || statistics) && !owner?.signedIn && <section className={styles.panel}><h2>ล็อกอินหรือสร้างบัญชี</h2>{owner?.enabled ? hostLogin() : <p>กำลังตรวจสถานะบัญชี…</p>}</section>}
@@ -357,7 +393,7 @@ export default function RoomsPage() {
         {mode !== "cosmetics" && mode !== "login" && (owner.tables.length ? <div className={styles.buttons}>{owner.tables.map(table => <button type="button" key={table.id} onClick={() => go(table.id, statistics ? "stats" : "table")}>{table.title}</button>)}</div> : <p>ยังไม่มีโต๊ะในบัญชีนี้</p>)}
       </section>}
     </> : <>
-      <section className={`hero ${styles.hero}`}><h1>{activeRoom.title}</h1><p>SB {game?.sb ?? activeRoom.options.sb} / BB {game?.bb ?? activeRoom.options.bb}</p>{activeRoom.clock && <BlindClock key={activeRoom.clock.startedAt ?? "ready"} clock={activeRoom.clock} sound={profile.sound} />}</section>
+      <section className={`hero ${styles.hero}`}><h1>{activeRoom.title}</h1><p>SB {game?.sb ?? activeRoom.options.sb} / BB {game?.bb ?? activeRoom.options.bb}</p>{activeRoom.clock && <BlindClock key={activeRoom.id} clock={activeRoom.clock} sound={profile.sound} />}</section>
       <nav className={styles.nav} aria-label="หน้า Poker">
         {pages.map(page => <button key={page.id} type="button" aria-current={route.page === page.id ? "page" : undefined} disabled={busy} onClick={() => go(activeRoom.id, page.id)}>{page.label}</button>)}
       </nav>
@@ -437,6 +473,16 @@ export default function RoomsPage() {
         </section>}
         {host && <section className={styles.panel}>
           <h2>จัดการโต๊ะ</h2>
+          <div className={styles.accessSettings}>
+          <label>รับผู้เล่นใหม่<select value={activeRoom.entry ?? "open"} disabled={unavailable} onChange={event => void submit({ op: "setEntry", entry: event.target.value })}>
+            <option value="open">เปิดด้วยรหัส</option><option value="approval">รอ Host อนุมัติ</option><option value="locked">ล็อกโต๊ะ</option>
+          </select></label>
+          <button type="button" disabled={unavailable} onClick={() => confirm("เปลี่ยนรหัสเชิญ?", "รหัสและ QR เดิมจะใช้ไม่ได้ โต๊ะจะใช้รหัสใหม่", { op: "rotateInvite" })}>เปลี่ยนรหัสเชิญ</button></div>
+          {activeRoom.pending?.map(item => <div className={styles.requestRow} key={item.id}>
+            <span><strong>{item.name}</strong><small>รออนุมัติเข้าโต๊ะ</small></span><div className={styles.buttons}>
+            <button type="button" disabled={unavailable} onClick={() => void submit({ op: "approveJoin", id: item.id })}>อนุมัติ</button>
+            <button type="button" disabled={unavailable} onClick={() => void submit({ op: "rejectJoin", id: item.id })}>ปฏิเสธ</button></div>
+          </div>)}
           {activeRoom.needsOwnerLink && (owner?.signedIn
             ? <button type="button" disabled={unavailable} onClick={() => confirm("ผูกบัญชี Host?", "เครื่องอื่นที่ลงชื่อเข้าใช้บัญชีนี้จะจัดการโต๊ะนี้ได้", { op: "linkOwner" })}>ผูกบัญชี Host</button>
             : owner?.enabled && hostLogin())}
@@ -493,9 +539,23 @@ export default function RoomsPage() {
             </fieldset>)}
             <button className={styles.primary} disabled={unavailable || game.paused || activeRoom.pots.some((pot, i) => pot.refund === null && !winners[i]?.length)}>จ่าย Chips จำลอง</button>
           </form>}
-          {(!game || game.phase === "finished") && !!activeRoom.members.length && <details>
+          {!!activeRoom.members.length && <details className={styles.settingsDetails}>
             <summary>จัดการผู้เล่น</summary>
-            <ul className={styles.rows}>{activeRoom.members.map(name => <li key={name}>{name}<button type="button" disabled={unavailable} onClick={() => confirm("เอาผู้เล่นออก?", "ยกเลิกสิทธิ์ของที่นั่งนี้", { op: "removePlayer", name })}>เอาออก</button></li>)}</ul>
+            {recovery?.table === activeRoom.id && <div className={styles.recoveryCard}>
+              <label>รหัสกู้ที่นั่งของ {recovery.name} · ส่งให้เจ้าตัวเท่านั้น ใช้ครั้งเดียวภายใน 10 นาที
+                <input readOnly value={recovery.code} onFocus={event => event.currentTarget.select()} />
+              </label><div className={styles.buttons}>
+                <button type="button" onClick={async () => {
+                  try { await navigator.clipboard.writeText(recovery.code); setNotice("คัดลอกรหัสกู้ที่นั่งแล้ว"); }
+                  catch { setError("เลือกข้อความในช่องรหัสกู้ที่นั่งเพื่อคัดลอก"); }
+                }}>คัดลอกรหัส</button>
+                <button type="button" onClick={() => setRecovery(null)}>ซ่อนรหัส</button>
+              </div>
+            </div>}
+            <ul className={styles.rows}>{activeRoom.members.map(name => <li key={name}><strong>{name}</strong><div className={styles.buttons}>
+              <button type="button" disabled={unavailable} onClick={() => void submit({ op: "issueRecovery", name })}>สร้างรหัสกู้ที่นั่ง</button>
+              {(!game || game.phase === "finished") && <button type="button" disabled={unavailable} onClick={() => confirm("เอาผู้เล่นออก?", "ยกเลิกสิทธิ์ของที่นั่งนี้", { op: "removePlayer", name })}>เอาออก</button>}
+            </div></li>)}</ul>
           </details>}
         </section>}
       </>}
@@ -504,6 +564,8 @@ export default function RoomsPage() {
     {!route.table && <BottomNavigation active={statistics ? "statistics" : mode === "cosmetics" ? "cosmetics" : mode === "login" ? "profile" : "home"}/>}
         {playingPage && actions && player && <section className={`panel poker-controls poker-player-controls poker-dock ${styles.panel}`} aria-label="ปุ่มเล่น">
           <div className="poker-control-heading"><strong>ถึงตาคุณ</strong><span>{player.name} · {player.stack} Chips</span></div>
+          {error && <p className={styles.feedback} data-kind="error" role="alert">⚠ {error}</p>}
+          <div role="status">{busy ? <p className={styles.feedback} data-kind="waiting">กำลังส่งคำสั่ง…</p> : offline ? <p className={styles.feedback} data-kind="waiting">กำลังเชื่อมต่อโต๊ะใหม่…</p> : notice ? <p className={styles.feedback} data-kind="success">{notice}</p> : null}</div>
           <div className="poker-action-buttons">
             <button type="button" className={styles.fold} disabled={unavailable} onClick={() => play("fold")}>Fold</button>
             <button type="button" className={styles.primary} disabled={unavailable} onClick={() => play("match")}>{actions.due ? `Call ${actions.due}` : "Check"}</button>

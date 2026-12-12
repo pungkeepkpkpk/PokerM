@@ -2,6 +2,7 @@ import { env } from "cloudflare:workers";
 import { getChatGPTUser } from "../../chatgpt-auth";
 import { createHash, randomBytes, randomInt } from "node:crypto";
 import { applyPoker, pokerView } from "../../../lib/poker.mjs";
+import { pokerErrorText } from "../../../lib/poker-copy";
 import { handOpen, pokerReceipt } from "../../../lib/poker-session.mjs";
 import { mergePokerBalances, pokerBalances, pokerName, resetPokerBalances } from "../../../lib/poker-money.mjs";
 
@@ -33,11 +34,14 @@ async function allowJoinAttempt(db: D1Database, req: Request) {
   ]);
   return result.results.length !== 0;
 }
-type Member = { name: string; code: string };
+type Member = { name: string; code: string; recovery?: { digest: string; expires: number } };
 type Options = { stack: number; sb: number; bb: number };
 type Snapshot = {
   title: string;
-  clock?: { minutes: number; startedAt?: number };
+  clock?: { minutes: number; startedAt?: number; elapsed?: number; growth?: number };
+  turnNonce?: string;
+  entry?: "open" | "approval" | "locked";
+  pending?: Record<string, { id: string; name: string }>;
   options: Options;
   members: Record<string, Member>;
   game: ReturnType<typeof applyPoker>;
@@ -47,7 +51,7 @@ type Snapshot = {
 type Room = { id: string; invite: string; host: string; owner_account: string | null; revision: number; snapshot: string };
 type Role = "Host" | "Player";
 
-const hostOps = new Set(["configure", "start", "undoResult", "cancelHand", "pause", "resume", "settle", "archive", "resetStats", "deleteReceipt", "removePlayer"]);
+const hostOps = new Set(["setEntry", "rotateInvite", "approveJoin", "rejectJoin", "issueRecovery", "configure", "start", "undoResult", "cancelHand", "pause", "resume", "settle", "archive", "resetStats", "deleteReceipt", "removePlayer"]);
 const playerOps = new Set(["act", "sitOut", "resumeSeat", "adjustChips"]);
 const bad = (message: string, status = 400) => response({ message }, status);
 const missing = () => bad("ไม่พบโต๊ะหรือคุณไม่มีสิทธิ์เข้าโต๊ะนี้", 404);
@@ -101,6 +105,11 @@ function audience(room: Room, state: Snapshot, actor: string | undefined, accoun
   return actor && Object.hasOwn(state.members, actor) ? "Player" : null;
 }
 
+function turnToken(room: Room, state: Snapshot, seat: Member | undefined, actions: unknown) {
+  if (!seat || !actions || !state.game) return undefined;
+  return hash(JSON.stringify([room.id, seat.code, state.turnNonce ?? 0, state.game.hand, state.game.street, state.game.turn, actions]));
+}
+
 function projectRoom(room: Room, state: Snapshot, actor: string | undefined, role: Role) {
   const seat = actor ? state.members[actor] : undefined;
   const { game, actions, you, street, pots, dealerDue } = pokerView(state.game, false, seat?.code);
@@ -108,7 +117,10 @@ function projectRoom(room: Room, state: Snapshot, actor: string | undefined, rol
     id: room.id, title: state.title, revision: room.revision, role, options: state.options,
     invite: role === "Host" ? room.invite.toUpperCase() : undefined, members: Object.values(state.members).map(member => member.name),
     seat: seat?.name, game, actions, you, street, pots, dealerDue,
-    clock: state.clock, canUndo: role === "Host" && state.game?.phase === "finished" && state.game.payouts?.hand === state.game.hand,
+    clock: state.clock, turnToken: turnToken(room, state, seat, actions),
+    entry: role === "Host" ? state.entry ?? "open" : undefined,
+    pending: role === "Host" ? Object.values(state.pending ?? {}) : undefined,
+    canUndo: role === "Host" && state.game?.phase === "finished" && state.game.payouts?.hand === state.game.hand,
     needsOwnerLink: role === "Host" && room.owner_account === null,
     history: state.game?.history ?? [],
     balances: mergePokerBalances(state.balances, pokerBalances(state.game)).filter(row => row.cents !== 0),
@@ -169,7 +181,11 @@ export async function GET(req: Request) {
     if (!room) return missing();
     const actor = token ? hash(token) : undefined, state: Snapshot = JSON.parse(room.snapshot);
     const role = audience(room, state, actor, account);
-    return role ? response(projectRoom(room, state, actor, role)) : missing();
+    if (!role) return missing();
+    if (params.get("since") === String(room.revision) && params.get("role") === role) {
+      return response({ unchanged: true, revision: room.revision });
+    }
+    return response(projectRoom(room, state, actor, role));
   } catch {
     await recordError(db, "room_read");
     return bad("โหลดข้อมูลไม่สำเร็จ", 500);
@@ -194,6 +210,21 @@ function seedGame(state: Snapshot) {
   game = applyPoker(game, { op: "openSeating" }, true, () => key(6));
   for (const member of members) game = applyPoker(game, { op: "join", code: member.code }, false, () => key(6));
   return game;
+}
+
+function addMember(state: Snapshot, actor: string, name: string) {
+  if (Object.values(state.members).some(member => pokerName(member.name) === pokerName(name))) {
+    throw new GameRuleError("ชื่อนี้มีที่นั่งอยู่แล้ว");
+  }
+  if (Object.keys(state.members).length >= 9) throw new GameRuleError("ที่นั่งเต็มแล้ว");
+  let code = key(6);
+  if (state.game) {
+    const lastSeat = state.game.seats.at(-1);
+    const game = runGame(state, "addSeat", { name, afterCode: lastSeat?.code, stack: state.options.stack });
+    code = game.seats.find((candidate: Member) => candidate.name === name).code;
+    state.game = applyPoker(game, { op: "join", code }, false, () => key(6));
+  }
+  state.members[actor] = { name, code };
 }
 
 async function update(db: D1Database, room: Room, state: Snapshot, event?: "player_joined" | "player_removed") {
@@ -252,8 +283,10 @@ export async function POST(req: Request) {
       const previous = await readRoom(db, "id", id);
       if (previous?.owner_account === account) return response({ id });
       const minutes = body.blindMinutes ?? 0;
+      const growth = body.blindGrowth ?? 100;
+      if (growth !== 50 && growth !== 100) return bad("เลือกอัตราขึ้นบลายด์");
       if (typeof minutes !== "number" || !Number.isInteger(minutes) || minutes < 0 || minutes > 120) return bad("ตรวจระยะเวลาต่อระดับบลายด์");
-      const state: Snapshot = { title, options, ...(minutes ? { clock: { minutes } } : {}), members: {}, game: null, balances: [], receipts: [] };
+      const state: Snapshot = { title, options, ...(minutes ? { clock: { minutes, growth, elapsed: 0 } } : {}), members: {}, game: null, balances: [], receipts: [] };
       for (let attempt = 0; attempt < 8; attempt += 1) {
         const mutation = key();
         const [insert] = await db.batch([
@@ -267,105 +300,178 @@ export async function POST(req: Request) {
       }
       return bad("สร้างรหัสห้องไม่ได้ชั่วคราว กรุณาลองอีกครั้ง", 503);
     }
-    if (op === "join" && !await allowJoinAttempt(db, req)) return bad("ลองรหัสบ่อยเกินไป รอสักครู่แล้วลองอีกครั้ง", 429);
-    const room = await readRoom(db, op === "join" ? "invite" : "id", op === "join" ? body.invite : body.table);
-    if (!room) return missing();
-    const state: Snapshot = JSON.parse(room.snapshot);
-    const role = audience(room, state, actor, account);
-    if (op === "linkOwner") {
-      if (!account || !actor || room.owner_account !== null || room.host !== actor) return missing();
-      if (body.revision !== room.revision) return stale();
-      const mutation = key();
-      const [write] = await db.batch([
-        db.prepare("UPDATE game_rooms SET owner_account=?, host='', revision=revision+1, mutation=? WHERE id=? AND owner_account IS NULL AND host=? AND revision=?")
-          .bind(account, mutation, room.id, actor, room.revision),
-        db.prepare("INSERT INTO game_role_audit (id, room_id, event, at) SELECT ?, id, ?, ? FROM game_rooms WHERE id=? AND mutation=?")
-          .bind(key(), "host_account_linked", Date.now(), room.id, mutation),
-      ]);
-      if (!write.meta.changes) return stale();
-      room.owner_account = account;
-      room.revision++;
-      return response(projectRoom(room, state, actor, "Host"));
-    }
-    if (op === "join") {
-      if (!actor) return missing();
-      if (state.members[actor]) return response({ id: room.id });
-      const name = nameOf(body.name);
-      if (!name) return bad("กรอกชื่อผู้เล่น");
-      if (Object.values(state.members).some(member => pokerName(member.name) === pokerName(name))) return bad("ชื่อนี้มีที่นั่งอยู่แล้ว", 409);
-      if (Object.keys(state.members).length >= 9) return bad("ที่นั่งเต็มแล้ว", 409);
-      let code = key(6);
-      if (state.game) {
-        const lastSeat = state.game.seats.at(-1);
-        const game = runGame(state, "addSeat", { name, afterCode: lastSeat?.code });
-        const seat = game.seats.find((candidate: Member) => candidate.name === name);
-        code = seat.code;
-        state.game = applyPoker(game, { op: "join", code }, false, () => key(6));
+    if ((op === "join" || op === "recoverMember") && !await allowJoinAttempt(db, req)) return bad("ลองรหัสบ่อยเกินไป รอสักครู่แล้วลองอีกครั้ง", 429);
+    const recovery = op === "recoverMember" && typeof body.recovery === "string"
+      ? /^([a-f0-9]{32})\.([a-f0-9]{48})$/i.exec(body.recovery.trim()) : null;
+    if (op === "recoverMember" && (!recovery || !actor)) return missing();
+    for (let attempt = 0; attempt < (op === "join" || op === "act" ? 5 : 1); attempt++) {
+      const room = await readRoom(db, op === "join" ? "invite" : "id", op === "join" ? body.invite : recovery?.[1].toLowerCase() ?? body.table);
+      if (!room) return missing();
+      const state: Snapshot = JSON.parse(room.snapshot);
+      const role = audience(room, state, actor, account);
+      if (op === "linkOwner") {
+        if (!account || !actor || room.owner_account !== null || room.host !== actor) return missing();
+        if (body.revision !== room.revision) return stale();
+        const mutation = key();
+        const [write] = await db.batch([
+          db.prepare("UPDATE game_rooms SET owner_account=?, host='', revision=revision+1, mutation=? WHERE id=? AND owner_account IS NULL AND host=? AND revision=?")
+            .bind(account, mutation, room.id, actor, room.revision),
+          db.prepare("INSERT INTO game_role_audit (id, room_id, event, at) SELECT ?, id, ?, ? FROM game_rooms WHERE id=? AND mutation=?")
+            .bind(key(), "host_account_linked", Date.now(), room.id, mutation),
+        ]);
+        if (!write.meta.changes) return stale();
+        room.owner_account = account;
+        room.revision++;
+        return response(projectRoom(room, state, actor, "Host"));
       }
-      state.members[actor] = { name, code };
-      if (!await update(db, room, state, "player_joined")) return stale();
-      return response({ id: room.id });
-    }
-    if (!role || (hostOps.has(op) && role !== "Host")) return missing();
-    if (!hostOps.has(op) && !playerOps.has(op)) return bad("คำสั่งนี้ไม่รองรับ");
-    if (body.revision !== room.revision) return stale();
-    const seat = actor ? state.members[actor] : undefined;
-    if (playerOps.has(op) && !seat) return missing();
+      if (op === "join") {
+        if (!actor) return missing();
+        if (state.members[actor]) return response({ id: room.id });
+        if (state.entry === "locked") return bad("Host ปิดรับผู้เล่นใหม่อยู่", 409);
+        const name = nameOf(body.name);
+        if (!name) return bad("กรอกชื่อผู้เล่น");
+        if (Object.values(state.members).some(member => pokerName(member.name) === pokerName(name))) return bad("ชื่อนี้มีที่นั่งอยู่แล้ว", 409);
+        if (Object.keys(state.members).length >= 9) return bad("ที่นั่งเต็มแล้ว", 409);
+        if (state.entry === "approval") {
+          state.pending ??= {};
+          if (state.pending[actor]?.name === name) return response({ pending: true }, 202);
+          if (!state.pending[actor] && Object.keys(state.pending).length >= 18) return bad("รายการรออนุมัติเต็มแล้ว", 409);
+          state.pending[actor] = { id: key(), name };
+          if (!await update(db, room, state)) continue;
+          return response({ pending: true }, 202);
+        }
+        addMember(state, actor, name);
+        if (!await update(db, room, state, "player_joined")) continue;
+        return response({ id: room.id });
+      }
+      if (op === "recoverMember" && recovery && actor) {
+        const digest = hash(recovery[2].toLowerCase());
+        const previous = Object.entries(state.members).find(([, member]) =>
+          member.recovery?.digest === digest && member.recovery.expires > Date.now());
+        if (!previous) return bad("รหัสกู้ที่นั่งหมดอายุหรือถูกใช้แล้ว", 404);
+        if (state.members[actor] && previous[0] !== actor) return bad("เบราว์เซอร์นี้มีที่นั่งในโต๊ะแล้ว", 409);
+        const [oldActor, member] = previous;
+        delete member.recovery;
+        delete state.members[oldActor];
+        state.members[actor] = member;
+        if (state.pending) delete state.pending[actor];
+        if (!await update(db, room, state)) return stale();
+        return response({ id: room.id });
+      }
+      if (!role || (hostOps.has(op) && role !== "Host")) return missing();
+      if (!hostOps.has(op) && !playerOps.has(op)) return bad("คำสั่งนี้ไม่รองรับ");
+      const seat = actor ? state.members[actor] : undefined;
+      if (playerOps.has(op) && !seat) return missing();
 
-    let event: "player_removed" | undefined;
-    if (op === "configure") {
-      const options = optionsOf(body);
-      if (!options || state.game) return bad("ตั้งค่า Chips และ blinds ได้ก่อนเริ่มเกม");
-      state.options = options;
-    } else if (op === "resetStats") {
-      if (handOpen(state.game)) return bad("จบหรือยกเลิกมือก่อนล้างสถิติ", 409);
-      state.game = resetPokerBalances(state.game);
-      if (state.game) state.game.history = [];
-      state.balances = [];
-      state.receipts = [];
-    } else if (op === "deleteReceipt") {
-      state.receipts = state.receipts.filter(entry => entry.id !== body.receipt);
-    } else if (op === "archive") {
-      if (handOpen(state.game)) return bad("จบมือก่อนปิดเกม", 409);
-      let receipt: ReturnType<typeof pokerReceipt>;
-      try { receipt = pokerReceipt(state.game, Date.now()); }
-      catch (error) { if (error instanceof Error && error.constructor === Error) throw new GameRuleError(error.message); throw error; }
-      if (!receipt) return bad("ยังไม่มีเกมให้บันทึก");
-      if (state.receipts.length >= 100) return bad("ใบสรุปเต็ม ลบใบสรุปเก่าก่อนปิดเกม", 409);
-      state.receipts.unshift({ id: key(), receipt });
-      state.balances = mergePokerBalances(state.balances, pokerBalances(state.game));
-      state.game = null;
-      if (state.clock) delete state.clock.startedAt;
-    } else if (op === "removePlayer") {
-      const entry = Object.entries(state.members).find(([, member]) => member.name === body.name);
-      if (!entry) return missing();
-      if (state.game) state.game = runGame(state, "removeSeat", { seatCode: entry[1].code });
-      delete state.members[entry[0]];
-      event = "player_removed";
-    } else if (playerOps.has(op)) {
-      // The client never chooses the code, acting player or role.
-      state.game = runGame(state, op, { code: seat!.code, action: body.move, amount: body.amount, chips: body.chips }, false);
-    } else {
-      if (op === "start") {
-        if (!state.game) state.game = seedGame(state);
-        if (state.clock) {
-          const now = Date.now();
-          state.clock.startedAt ??= now;
-          const levels = Math.floor((now - state.clock.startedAt) / (state.clock.minutes * 60_000));
-          const multiplier = 2 ** Math.min(20, Math.max(0, levels));
-          const big = Math.min(1_000_000, state.options.bb * multiplier);
-          state.game.sb = Math.min(big - 1, state.options.sb * multiplier);
-          state.game.bb = big;
+      if (op === "act" && typeof body.turnToken === "string") {
+        const view = pokerView(state.game, false, seat?.code);
+        if (body.turnToken !== turnToken(room, state, seat, view.actions)) return stale();
+      } else if (body.revision !== room.revision) return stale();
+
+      let event: "player_removed" | "player_joined" | undefined;
+      let recoveryCode: string | undefined;
+      if (op === "setEntry") {
+        const entry = body.entry;
+        if (entry !== "open" && entry !== "approval" && entry !== "locked") return bad("รูปแบบรับผู้เล่นไม่ถูกต้อง");
+        state.entry = entry;
+        if (entry !== "approval") delete state.pending;
+      } else if (op === "rotateInvite") {
+        for (let candidate = 0; candidate < 8; candidate++) {
+          const invite = makeInvite();
+          const result = await db.prepare("UPDATE game_rooms SET invite=?, revision=revision+1, snapshot=? WHERE id=? AND revision=? AND NOT EXISTS (SELECT 1 FROM game_rooms WHERE invite=?)")
+            .bind(invite, JSON.stringify({ ...state, pending: undefined }), room.id, room.revision, invite).run();
+          if (result.meta.changes) {
+            delete state.pending;
+            room.invite = invite;
+            room.revision++;
+            return response(projectRoom(room, state, actor, role));
+          }
+        }
+        return stale();
+      } else if (op === "approveJoin" || op === "rejectJoin") {
+        if (!state.pending) return missing();
+        const entry = Object.entries(state.pending).find(([, pending]) => pending.id === body.id);
+        if (!entry) return missing();
+        const [applicant, pending] = entry;
+        if (op === "approveJoin") {
+          addMember(state, applicant, pending.name);
+          event = "player_joined";
+        }
+        delete state.pending[applicant];
+      } else if (op === "issueRecovery") {
+        const member = Object.values(state.members).find(member => member.name === body.name);
+        if (!member) return missing();
+        const secret = key(24);
+        member.recovery = { digest: hash(secret), expires: Date.now() + 10 * 60_000 };
+        recoveryCode = room.id + "." + secret;
+      } else if (op === "configure") {
+        const options = optionsOf(body);
+        if (!options || state.game) return bad("ตั้งค่า Chips และ blinds ได้ก่อนเริ่มเกม");
+        state.options = options;
+      } else if (op === "resetStats") {
+        if (handOpen(state.game)) return bad("จบหรือยกเลิกมือก่อนล้างสถิติ", 409);
+        state.game = resetPokerBalances(state.game);
+        if (state.game) state.game.history = [];
+        state.balances = [];
+        state.receipts = [];
+      } else if (op === "deleteReceipt") {
+        state.receipts = state.receipts.filter(entry => entry.id !== body.receipt);
+      } else if (op === "archive") {
+        if (handOpen(state.game)) return bad("จบมือก่อนปิดเกม", 409);
+        let receipt: ReturnType<typeof pokerReceipt>;
+        try { receipt = pokerReceipt(state.game, Date.now()); }
+        catch (error) { if (error instanceof Error && error.constructor === Error) throw new GameRuleError(error.message); throw error; }
+        if (!receipt) return bad("ยังไม่มีเกมให้บันทึก");
+        if (state.receipts.length >= 100) return bad("ใบสรุปเต็ม ลบใบสรุปเก่าก่อนปิดเกม", 409);
+        state.receipts.unshift({ id: key(), receipt });
+        state.balances = mergePokerBalances(state.balances, pokerBalances(state.game));
+        state.game = null;
+        if (state.clock) { delete state.clock.startedAt; state.clock.elapsed = 0; }
+      } else if (op === "removePlayer") {
+        const entry = Object.entries(state.members).find(([, member]) => member.name === body.name);
+        if (!entry) return missing();
+        if (state.game) state.game = runGame(state, "removeSeat", { seatCode: entry[1].code });
+        delete state.members[entry[0]];
+        event = "player_removed";
+      } else if (playerOps.has(op)) {
+        // The client never chooses the code, acting player or role.
+        state.game = runGame(state, op, { code: seat!.code, action: body.move, amount: body.amount, chips: body.chips }, false);
+      } else {
+        const clock = state.clock;
+        const now = Date.now();
+        const elapsed = clock ? (clock.elapsed ?? 0) + (clock.startedAt ? Math.max(0, now - clock.startedAt) : 0) : 0;
+        if (op === "start") {
+          if (!state.game) state.game = seedGame(state);
+          if (state.clock) {
+            const levels = Math.floor(elapsed / (state.clock.minutes * 60_000));
+            const multiplier = (1 + (state.clock.growth ?? 100) / 100) ** Math.min(40, levels);
+            const big = Math.min(state.options.stack, Math.round(state.options.bb * multiplier));
+            state.game.sb = Math.min(big - 1, Math.round(state.options.sb * multiplier));
+            state.game.bb = big;
+          }
+        }
+        state.game = runGame(state, op, op === "settle" ? { winnerNames: body.winnerNames } : {});
+        if (clock) {
+          clock.elapsed = elapsed;
+          clock.startedAt = handOpen(state.game) && !state.game.paused ? now : undefined;
         }
       }
-      state.game = runGame(state, op, op === "settle" ? { winnerNames: body.winnerNames } : {});
+      if (state.clock?.startedAt && (!handOpen(state.game) || state.game.paused)) {
+        state.clock.elapsed = (state.clock.elapsed ?? 0) + Math.max(0, Date.now() - state.clock.startedAt);
+        delete state.clock.startedAt;
+      }
+      if (["act", "start", "archive", "pause", "resume", "cancelHand", "settle", "undoResult", "removePlayer"].includes(op)) state.turnNonce = key();
+      if (JSON.stringify(state).length > 750_000) return bad("พื้นที่บันทึกโต๊ะเต็ม กรุณาลบใบสรุปเก่า", 409);
+      if (!await update(db, room, state, event)) {
+        if (op === "act" && typeof body.turnToken === "string") continue;
+        return stale();
+      }
+      return response({ ...projectRoom(room, state, actor, role), ...(recoveryCode ? { recoveryCode } : {}) });
     }
-    if (JSON.stringify(state).length > 750_000) return bad("พื้นที่บันทึกโต๊ะเต็ม กรุณาลบใบสรุปเก่า", 409);
-    if (!await update(db, room, state, event)) return stale();
-    return response(projectRoom(room, state, actor, role));
+    return stale();
   } catch (error) {
     if (error instanceof PasskeyRequestError) return bad(error.message, error.status);
-    if (error instanceof GameRuleError) return bad(error.message);
+    if (error instanceof GameRuleError) return bad(pokerErrorText(error.message));
     await recordError(db, "room_write");
     return bad("บันทึกข้อมูลไม่สำเร็จ", 500);
   }

@@ -558,7 +558,7 @@ export default function LedgerPage() {
           {setupActive||loginOpen ? <>
             <form onSubmit={submitAccount} className="account-form">
               <label>ชื่อแอดมิน<input name="username" required minLength={2} maxLength={40} autoComplete="username" placeholder="ชื่อผู้ใช้"/></label>
-              <label>รหัสผ่าน<input name="password" type="password" required minLength={setupActive?6:1} maxLength={128} autoComplete={setupActive?"new-password":"current-password"} placeholder={setupActive?"อย่างน้อย 6 ตัวอักษร":"รหัสผ่าน"}/></label>
+              <label>รหัสผ่าน<input name="password" type="password" required minLength={setupActive?12:1} maxLength={128} autoComplete={setupActive?"new-password":"current-password"} placeholder={setupActive?"อย่างน้อย 12 ตัวอักษร":"รหัสผ่าน"}/></label>
               <button disabled={busy} className="primary">{setupActive?"สร้างบัญชีแอดมิน":"เข้าสู่ระบบ"}</button>
             </form>
             {!setupActive&&<button className="text-button role-back" disabled={busy} onClick={()=>{setLoginOpen(false);setError("");}}>กลับไปเลือกบทบาท</button>}

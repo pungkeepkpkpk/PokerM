@@ -60,3 +60,37 @@ export const gameSystemErrors = sqliteTable("game_system_errors", {
   kind: text("kind").notNull(),
   at: integer("at").notNull(),
 });
+
+export const passkeyCredentials = sqliteTable("passkey_credentials", {
+  id: text("id").primaryKey(),
+  owner: text("owner").notNull(),
+  publicKey: text("public_key").notNull(),
+  counter: integer("counter").notNull(),
+  transports: text("transports").notNull(),
+}, table => [index("passkey_credentials_owner").on(table.owner)]);
+
+export const passkeyChallenges = sqliteTable("passkey_challenges", {
+  id: text("id").primaryKey(),
+  challenge: text("challenge").notNull(),
+  ceremony: text("ceremony").notNull(),
+  owner: text("owner"),
+  actor: text("actor"),
+  expires: integer("expires").notNull(),
+}, table => [index("passkey_challenges_expires").on(table.expires)]);
+
+export const passkeySessions = sqliteTable("passkey_sessions", {
+  id: text("id").primaryKey(),
+  owner: text("owner").notNull(),
+  expires: integer("expires").notNull(),
+}, table => [index("passkey_sessions_expires").on(table.expires)]);
+
+export const roomJoinLimits = sqliteTable("room_join_limits", {
+  bucket: text("bucket").primaryKey(),
+  attempts: integer("attempts").notNull(),
+  expires: integer("expires").notNull(),
+}, table => [index("room_join_limits_expiry").on(table.expires)]);
+
+export const roomProfiles = sqliteTable("room_profiles", {
+  owner: text("owner").primaryKey(),
+  settings: text("settings").notNull(),
+});

@@ -113,11 +113,11 @@ export function ReceiptCard({ title, receipt }: { title: string; receipt: Receip
   </div>;
 }
 
-export function BlindClock({ clock, sound }: { clock: { minutes: number; startedAt?: number }; sound: boolean }) {
+export function BlindClock({ clock, sound }: { clock: { minutes: number; startedAt?: number; elapsed?: number }; sound: boolean }) {
   const [now, setNow] = useState(0);
   const [previous, setPrevious] = useState<number | null>(null);
   const duration = clock.minutes * 60_000;
-  const elapsed = clock.startedAt && now ? Math.max(0, now - clock.startedAt) : 0;
+  const elapsed = (clock.elapsed ?? 0) + (clock.startedAt && now ? Math.max(0, now - clock.startedAt) : 0);
   const level = Math.floor(elapsed / duration);
   const remaining = Math.ceil((duration - elapsed % duration) / 1000);
   useEffect(() => {
@@ -134,5 +134,5 @@ export function BlindClock({ clock, sound }: { clock: { minutes: number; started
     }
     setPrevious(level);
   }, [level, previous, sound, now, clock.startedAt]);
-  return <p>บลายด์ระดับ {level + 1} · {Math.floor(remaining / 60)}:{String(remaining % 60).padStart(2, "0")} {clock.startedAt ? "· ใช้ระดับใหม่เมื่อเริ่มมือถัดไป" : "· เริ่มนับเมื่อเริ่มมือแรก"}</p>;
+  return <p>บลายด์ระดับ {level + 1} · {Math.floor(remaining / 60)}:{String(remaining % 60).padStart(2, "0")} {clock.startedAt ? "· ใช้ระดับใหม่เมื่อเริ่มมือถัดไป" : clock.elapsed ? "· หยุดนับชั่วคราว" : "· เริ่มนับเมื่อเริ่มมือแรก"}</p>;
 }

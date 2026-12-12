@@ -1,3 +1,4 @@
+import { pokerErrorText } from "../../../lib/poker-copy";
 import { pokerReceipt } from "../../../lib/poker-session.mjs";
 import { mergePokerBalances, pokerBalances, pokerName, resetPokerBalances, unpackPoker } from "../../../lib/poker-money.mjs";
 import { applyPoker, pokerView } from "../../../lib/poker.mjs";
@@ -223,8 +224,6 @@ function normalizeName(value: unknown, max: number) {
   return name.length <= max && !/[\u0000-\u001f\u007f]/.test(name) ? name : "";
 }
 
-const adminLimitSubject = "admin-login";
-
 async function recordLoginAttempt(db: D1Database, subject: string, block: number, limit: number) {
   const result = await db.prepare(`INSERT INTO login_limits (subject,block,attempts) VALUES (?,?,1)
     ON CONFLICT(subject) DO UPDATE SET attempts = CASE WHEN block = excluded.block THEN min(attempts+1,?) ELSE 1 END,
@@ -236,8 +235,7 @@ async function recordLoginAttempt(db: D1Database, subject: string, block: number
 async function limitLogin(req: Request, db: D1Database) {
   const subject = hash(req.headers.get("CF-Connecting-IP") ?? "local");
   const block = Math.floor(now()/900);
-  const allowed = await recordLoginAttempt(db,subject,block,8) &&
-    await recordLoginAttempt(db,adminLimitSubject,block,24);
+  const allowed = await recordLoginAttempt(db,subject,block,8);
   return {allowed,subject};
 }
 
@@ -261,8 +259,8 @@ export async function POST(req: Request) {
       const setupKey = (env as Bindings).SETUP_KEY;
       if (!setupKey || !goodKey(body.key) || !same(setupKey,body.key)) return error("ลิงก์ตั้งค่าไม่ถูกต้อง",403);
       const username = normalizeName(body.username,40);
-      if (username.length < 2 || typeof body.password !== "string" || body.password.length < 6 || body.password.length > 128) {
-        return error("ชื่ออย่างน้อย 2 ตัว และรหัสผ่าน 6–128 ตัว");
+      if (username.length < 2 || typeof body.password !== "string" || body.password.length < 12 || body.password.length > 128) {
+        return error("ชื่ออย่างน้อย 2 ตัว และรหัสผ่าน 12–128 ตัว");
       }
       const data: Ledger = {players:roster.map(name => ({id:randomUUID(),name})),rounds:[],step:500};
       const record = {data:JSON.stringify(data),revision:1,username,password:await passwordDigest(body.password),view_key:randomKey()};
@@ -277,14 +275,7 @@ export async function POST(req: Request) {
     if (body.action === "viewer") {
       const key = body.key ?? cookie(req,viewerCookie);
       if (!goodKey(key) || !same(key,row.view_key)) return error("เปิดจากลิงก์วงเพื่อเข้าชม",403);
-      const adminToken = cookie(req,adminCookie);
-      if (adminToken) {
-        await db.prepare("DELETE FROM admin_sessions WHERE token = ?").bind(hash(adminToken)).run();
-      }
-      return reply(view(row,false),200,[
-        cookieValue(viewerCookie,key,7*24*60*60),
-        cookieValue(adminCookie,"",0),
-      ]);
+      return reply(view(row,false),200,cookieValue(viewerCookie,key,7*24*60*60));
     }
 
     if (body.action === "login") {
@@ -295,7 +286,7 @@ export async function POST(req: Request) {
       const digest = await passwordDigest(body.password,row.password.split(":")[0]);
       if (!same(digest,row.password) || username !== row.username) return error("ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง",401);
       await db.batch([
-        db.prepare("DELETE FROM login_limits WHERE subject IN (?,?)").bind(attempt.subject,adminLimitSubject),
+        db.prepare("DELETE FROM login_limits WHERE subject=?").bind(attempt.subject),
         db.prepare("DELETE FROM login_limits WHERE block < ?").bind(Math.floor(now()/900)-96),
       ]);
       return newSession(db,view(row,true));
@@ -310,10 +301,10 @@ export async function POST(req: Request) {
         return reply({ok:true});
       }
       const key=cookie(req,viewerCookie);
-      if(!admin&&!(key&&same(key,row.view_key))) return error("Open the room link first.",403);
+      if(!admin&&!(key&&same(key,row.view_key))) return error(pokerErrorText("Open the room link first."),403);
       const table=await readPoker(db);
       const revision=table?.revision??0;
-      if(body.revision!==revision)return error("The table changed. Try again.",409);
+      if(body.revision!==revision)return error(pokerErrorText("The table changed. Try again."),409);
       const clearBalances=body.op==="clearBalances";
       const closeTable=body.op==="closeTable";
       if((clearBalances||closeTable)&&!admin)return error("เข้าสู่ระบบแอดมินก่อนจัดการยอด Poker",403);
@@ -330,7 +321,7 @@ export async function POST(req: Request) {
             applyPoker(prior.table,{...body,action:body.move,now},admin,()=>randomBytes(6).toString("hex"));
           if(admin&&["clear","setup"].includes(body.op))receipt=pokerReceipt(prior.table,now,false);
         }
-      }catch(cause){return error(cause instanceof Error?cause.message:"Could not complete that action.");}
+      }catch(cause){return error(pokerErrorText(cause instanceof Error?cause.message:"Could not complete that action."));}
       const balances=clearBalances?[]:["clear","setup","closeTable"].includes(body.op)
         ?mergePokerBalances(prior.balances,pokerBalances(prior.table)):prior.balances;
       const snapshot=JSON.stringify({table:game,balances});
@@ -346,7 +337,7 @@ export async function POST(req: Request) {
         db.prepare("UPDATE poker_table SET revision=1 WHERE id>1 AND revision=0 AND EXISTS(SELECT 1 FROM poker_table WHERE id=1 AND revision=?)").bind(revision),
         write,
       ]):[await write.run()];
-      if(!results.at(-1)?.meta.changes)return error("The table changed. Try again.",409);
+      if(!results.at(-1)?.meta.changes)return error(pokerErrorText("The table changed. Try again."),409);
       if(clearBalances)return reply({balances:pokerBalances(game),revision:revision+1});
       const recovery=admin&&["makeRecovery","restoreSeat"].includes(body.op)?game?.recoveryToken:undefined;
       if(body.op==="recoverSeat"){

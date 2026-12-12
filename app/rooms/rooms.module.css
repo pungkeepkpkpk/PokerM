@@ -177,3 +177,35 @@
 }
 @keyframes skeleton { to { opacity:.48; } }
 @keyframes tablePulse { from { opacity:.65; scale:.95; } }
+
+.feedback {
+  padding:10px 14px;
+  margin-bottom:12px !important;
+  border:1px solid transparent;
+  border-radius:12px;
+  font-size:.92rem;
+  line-height:1.45;
+  font-weight:650;
+}
+.feedback[data-kind="success"] { background:#eaf7ef; color:#195638; border-color:#c0e3cc; }
+.feedback[data-kind="waiting"] { background:#edf2ff; color:#213e78; border-color:#cddaf5; }
+.feedback[data-kind="error"] { background:#fff0f0; color:#8b2434; border-color:#efc4ca; }
+.accessSettings, .requestRow {
+  display:flex;
+  flex-wrap:wrap;
+  align-items:end;
+  gap:8px 12px;
+}
+.accessSettings label { flex:1 1 13rem; }
+.requestRow, .recoveryCard, .settingsDetails {
+  border:1px solid #8299b355;
+  border-radius:14px;
+  padding:12px;
+}
+.requestRow { justify-content:space-between; align-items:center; }
+.requestRow span { min-width:0; overflow-wrap:anywhere; }
+.requestRow small { display:block; font-size:.85rem; opacity:.8; }
+.recoveryCard { display:grid; gap:10px; margin:10px 0; }
+.shell .settingsDetails summary { min-height:44px; align-content:center; }
+.shell :global(.poker-dock) [role="status"]:empty { display:none; }
+.shell :global(.poker-dock) .feedback { margin-bottom:0 !important; }

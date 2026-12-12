@@ -7,7 +7,7 @@
 ต้องใช้ Node.js 22.13 ขึ้นไปและ npm
 
 1. รัน `npm ci` แล้ว `npm run build` จากรากโปรเจกต์
-2. ใช้คำสั่งด้านล่างกับไฟล์ SQL ใน `drizzle/` ทีละไฟล์ เรียง `0000` ถึง `0004` บนฐานข้อมูล local เปล่า
+2. ใช้คำสั่งด้านล่างกับไฟล์ SQL ใน `drizzle/` ทีละไฟล์ เรียง `0000` ถึง `0007` บนฐานข้อมูล local เปล่า
 
    ```sh
    node --import ./scripts/sites-env.mjs ./node_modules/wrangler/bin/wrangler.js d1 execute DB --local --config dist/server/wrangler.json --persist-to .wrangler/state --file drizzle/0000_workable_ezekiel.sql
