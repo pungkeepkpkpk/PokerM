@@ -3,26 +3,27 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import qrcode from "qrcode-generator";
 import BottomNavigation from "../bottom-navigation";
+import { BlindClock, ReceiptCard, RoomStandings } from "./room-insights";
+import type { Balance, Hand, Receipt } from "../../lib/room-insights";
 import ProfileStudio, { PlayerAvatar, type RoomProfile } from "./profile-studio";
 import { profileDefaults } from "../../lib/room-profile.mjs";
 import { usePasskey } from "../../lib/passkey-browser.mjs";
 import ConfirmAction from "../confirm-action";
-import { money, signed, tone } from "../../lib/ledger-client";
+import { signed, tone } from "../../lib/ledger-client";
 import styles from "./rooms.module.css";
 import { PokerChipStacks, PokerSeatTokens, pokerSeatPosition } from "../poker-table-visuals";
 import { pokerMoveText, pokerResultText } from "../../lib/poker-copy";
 
 type Options = { stack: number; sb: number; bb: number };
 type Seat = { name: string; stack: number; total: number; bet: number; in: boolean; fold: boolean; sittingOut?: boolean; chipAdjustment?: number; netCents?: number; lastMove?: string; lastAction?: string };
-type Game = { phase: string; hand: number; turn: number | null; seats: Seat[]; button: number; small?: number; big?: number; result?: string; paused?: boolean };
-type Balance = { name: string; cents: number };
-type HistoryRow = { number?: number; hand?: number; result?: string; moves?: { actor: string; move: string }[] };
+type Game = { phase: string; hand: number; turn: number | null; seats: Seat[]; button: number; small?: number; big?: number; result?: string; paused?: boolean; sb?: number; bb?: number };
 type Room = {
   id: string; revision: number; title: string; role: "Host" | "Player"; options: Options; invite?: string; seat?: string; members: string[];
   needsOwnerLink: boolean; dealerDue?: number; game: Game | null; actions: { due: number; min: number; max: number; raise: boolean } | null; you: number; street?: string;
   pots: { amount: number; eligible: number[]; refund: number | null }[];
-  history: HistoryRow[]; balances: Balance[];
-  receipts: { id: string; receipt: { closedAt: number; handCount: number; balances: Balance[]; history?: HistoryRow[] } }[];
+  history: Hand[]; balances: Balance[];
+  receipts: { id: string; receipt: Receipt }[];
+  clock?: { minutes: number; startedAt?: number }; canUndo?: boolean;
 };
 type Page = "table" | "dealer" | "stats";
 type Location = { table: string; page: Page; mode?: string; invite?: string };
@@ -70,6 +71,8 @@ export default function RoomsPage() {
   const [route, setRoute] = useState(initial);
   const [room, setRoom] = useState<Room | null>(null);
   const [owner, setOwner] = useState<{ enabled: boolean; signedIn: boolean; google?: boolean; profile?: RoomProfile; chatGPT?: boolean; hasPasskey?: boolean; tables: { id: string; title: string }[] } | null>(null);
+  const [dark, setDark] = useState(false);
+  const [guide, setGuide] = useState(false);
   const [loading, setLoading] = useState(true);
   const [offline, setOffline] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -86,8 +89,14 @@ export default function RoomsPage() {
 
   useEffect(() => {
     const read = () => setRoute(readLocation());
-    read();
-    setLoading(false);
+    const current = readLocation();
+    setRoute(current);
+    try {
+      const theme = localStorage.getItem("pokerm-room-theme");
+      setDark(theme ? theme === "dark" : matchMedia("(prefers-color-scheme: dark)").matches);
+      setGuide(!localStorage.getItem("pokerm-room-guide"));
+    } catch {}
+    setLoading(Boolean(current.table));
     if (new URLSearchParams(location.search).has("authError")) setError("เข้าสู่ระบบด้วย Google ไม่สำเร็จ กรุณาลองอีกครั้ง");
     window.addEventListener("popstate", read);
     window.addEventListener("hashchange", read);
@@ -104,7 +113,7 @@ export default function RoomsPage() {
 
   useEffect(() => {
     if (!route.table) return;
-    setRoom(null);
+    setRoom(current => current?.id === route.table ? current : null);
     setOffline(false);
     setLoading(true);
     const controller = new AbortController();
@@ -175,6 +184,7 @@ export default function RoomsPage() {
       } else if (room) {
         const data = await request<Room>("", { ...action, table: room.id, revision: room.revision });
         setRoom(current => current?.id === data.id && current.revision <= data.revision ? data : current);
+        if (action.op === "archive") go(data.id, "stats");
         if (action.op === "act" && (owner?.profile?.sound ?? true)) {
           const path = action.move === "fold" ? "/poker-audio/fold-failure.mp3" : "/poker-audio/raise-register.mp3";
           const audio = audioRef.current ?? (audioRef.current = new Audio());
@@ -277,21 +287,37 @@ export default function RoomsPage() {
     void submit({ op: "join", invite: String(data.get("invite")).trim().toLowerCase(), name: data.get("name") });
   }
 
-  return <main className={`${styles.shell} poker-theme poker-workspace ${route.table ? "" : "dashboard-safe"}`} data-your-turn={yourTurn || undefined} data-table-theme={profile.table} data-chip-theme={profile.chips} lang="th">
+  return <main className={`${styles.shell} poker-theme poker-workspace ${route.table ? "" : "dashboard-safe"}`} data-dark={dark || undefined} data-your-turn={yourTurn || undefined} data-table-theme={profile.table} data-chip-theme={profile.chips} lang="th">
     <div className={styles.roomContent}>
     <header className={styles.header}>
       <a className={styles.brand} href="/">♠ PokerM</a>
       <div className={styles.buttons}>
+        <button type="button" aria-label="วิธีเล่นและคำศัพท์" aria-expanded={guide} onClick={() => setGuide(value => !value)}>?</button>
+        <button type="button" aria-label={dark ? "เปิดโหมดสว่าง" : "เปิดโหมดมืด"} onClick={() => {
+          setDark(!dark);
+          try { localStorage.setItem("pokerm-room-theme", dark ? "light" : "dark"); } catch {}
+        }}>{dark ? "☀" : "☾"}</button>
         {activeRoom && <span className={styles.role}>{activeRoom.role}</span>}
         <a className={styles.secondaryLink} href="/games">เลือกเกม</a>
         <a className={styles.secondaryLink} href="/rooms?mode=login">{owner?.signedIn ? (avatars[profile.avatar] ?? "♠") + " บัญชี" : "ล็อกอิน"}</a>
       </div>
     </header>
+    <p className={styles.simulation}>ใช้ชิปจำลองเท่านั้น • ไม่มีเงินจริงในระบบ</p>
+    {guide && <section className={styles.panel}>
+      <h2>เริ่มเล่นกับเพื่อน</h2>
+      <p>Host สร้างโต๊ะแล้วแชร์รหัสหรือ QR เพื่อนใช้ชื่อเล่นเข้าที่นั่ง จากนั้น Host เริ่มมือแรกและแจกไพ่จริง</p>
+      <dl className={styles.glossary}>
+        <dt>Blind</dt><dd>ชิปบังคับที่สองตำแหน่งลงก่อนเริ่มมือ (SB และ BB)</dd>
+        <dt>Pot</dt><dd>ชิปทั้งหมดที่ผู้เล่นลงในมือนั้น</dd>
+        <dt>Side pot</dt><dd>กองชิปแยกเมื่อมีคน All-in ผู้ที่สมทบในกองนั้นเท่านั้นจึงชนะกองนั้นได้</dd>
+      </dl>
+      <button type="button" onClick={() => { setGuide(false); try { localStorage.setItem("pokerm-room-guide", "1"); } catch {} }}>เข้าใจแล้ว</button>
+    </section>}
     {confirmation && <ConfirmAction title={confirmation.title} description={confirmation.description} label="ยืนยัน" danger={confirmation.action.op !== "act"}
       onCancel={() => setConfirmation(null)} onConfirm={() => { setConfirmation(null); void submit(confirmation.action, confirmation.revision); }} />}
     {error && <p className={styles.error} role="alert">{error}</p>}
     {notice && <p role="status">{notice}</p>}
-    {loading && !activeRoom ? <p role="status">กำลังโหลด…</p> : route.table && !activeRoom ? <section className={styles.panel}>
+    {loading && !activeRoom ? <section className={`${styles.panel} ${styles.skeleton}`} role="status" aria-label="กำลังโหลดโต๊ะ"><span /><span /><span /></section> : route.table && !activeRoom ? <section className={styles.panel}>
       <h1>เข้าโต๊ะไม่ได้</h1><p>ตรวจลิงก์หรือใช้ชื่อและรหัสเชิญเพื่อเข้าที่นั่ง</p>
       {owner?.enabled && !owner.signedIn && hostLogin()}
       <button type="button" onClick={() => go()}>กลับหน้าเข้าโต๊ะ</button>
@@ -301,9 +327,14 @@ export default function RoomsPage() {
       </section>
       <div className={styles.grid}>
         {(!mode || mode === "create") && <section className={styles.panel}><h2>{owner?.signedIn ? "ตั้งค่าโต๊ะ" : "ล็อกอินก่อนสร้างห้อง"}</h2>
-          {owner?.signedIn ? <form onSubmit={event => { event.preventDefault(); const data = new FormData(event.currentTarget); void submit({ op: "create", title: data.get("title"), ...optionData(data) }); }}>
+          {owner?.signedIn ? <form onSubmit={event => { event.preventDefault(); const data = new FormData(event.currentTarget); void submit({ op: "create", title: data.get("title"), ...optionData(data), blindMinutes: Number(data.get("blindMinutes")) }); }}>
             <label>ชื่อโต๊ะ<input name="title" maxLength={60} required /></label>
-            <OptionsFields options={{ stack: 300, sb: 1, bb: 2 }} />
+            <details><summary>ปรับชิปและบลายด์ · 300 Chips, SB 1 / BB 2</summary>
+              <OptionsFields options={{ stack: 300, sb: 1, bb: 2 }} />
+              <label>เพิ่มบลายด์เป็นสองเท่าทุก<select name="blindMinutes" defaultValue="0">
+                <option value="0">ปิด · บลายด์คงที่</option><option value="5">5 นาที</option><option value="10">10 นาที</option><option value="15">15 นาที</option><option value="20">20 นาที</option>
+              </select></label>
+            </details>
             <button className={styles.primary} disabled={busy}>สร้างห้อง</button>
           </form> : owner?.enabled ? hostLogin() : <p role="status">กำลังตรวจสถานะบัญชี…</p>}
         </section>}
@@ -326,21 +357,22 @@ export default function RoomsPage() {
         {mode !== "cosmetics" && mode !== "login" && (owner.tables.length ? <div className={styles.buttons}>{owner.tables.map(table => <button type="button" key={table.id} onClick={() => go(table.id, statistics ? "stats" : "table")}>{table.title}</button>)}</div> : <p>ยังไม่มีโต๊ะในบัญชีนี้</p>)}
       </section>}
     </> : <>
-      <section className={`hero ${styles.hero}`}><h1>{activeRoom.title}</h1><p>SB {activeRoom.options.sb} / BB {activeRoom.options.bb}</p></section>
+      <section className={`hero ${styles.hero}`}><h1>{activeRoom.title}</h1><p>SB {game?.sb ?? activeRoom.options.sb} / BB {game?.bb ?? activeRoom.options.bb}</p>{activeRoom.clock && <BlindClock key={activeRoom.clock.startedAt ?? "ready"} clock={activeRoom.clock} sound={profile.sound} />}</section>
       <nav className={styles.nav} aria-label="หน้า Poker">
         {pages.map(page => <button key={page.id} type="button" aria-current={route.page === page.id ? "page" : undefined} disabled={busy} onClick={() => go(activeRoom.id, page.id)}>{page.label}</button>)}
       </nav>
       {offline && <p className={styles.error} role="status">กำลังเชื่อมต่อโต๊ะใหม่…</p>}
       {route.page === "stats" ? <>
-        <section className={styles.panel}><h2>ยอดสุทธิ THB จำลอง</h2>
-          {activeRoom.balances.length ? <ul className={styles.rows}>{activeRoom.balances.map(row => <li key={row.name}><span>{row.name}</span><strong>{signed(row.cents)} THB</strong></li>)}</ul> : <p>ยังไม่มียอดสุทธิ</p>}
+        <RoomStandings receipts={activeRoom.receipts.map(entry => entry.receipt)} />
+        <section className={styles.panel}><h2>ยอดสุทธิสะสม · ชิปจำลอง</h2>
+          {activeRoom.balances.length ? <ul className={styles.rows}>{activeRoom.balances.map(row => <li key={row.name}><span>{row.name}</span><strong>{signed(row.cents)} Chips</strong></li>)}</ul> : <p>ยังไม่มียอดสุทธิ</p>}
           {host && <button disabled={unavailable || active} type="button" onClick={() => confirm("ล้างสถิติโต๊ะนี้?", "ล้างยอด ประวัติมือ และใบสรุปของโต๊ะนี้", { op: "resetStats" })}>ล้างสถิติโต๊ะนี้</button>}
         </section>
         <section className={styles.panel}><h2>ประวัติและใบสรุป</h2>
           {!activeRoom.history.length && !activeRoom.receipts.length && <p>ยังไม่มีประวัติ</p>}
           {activeRoom.history.map((hand, i) => <details key={i}><summary>มือ {hand.hand ?? hand.number ?? i + 1} · {hand.result ?? "กำลังเล่น"}</summary>{hand.moves?.map((move, j) => <p key={j}>{move.actor} · {move.move}</p>)}</details>)}
-          {activeRoom.receipts.map(entry => <details key={entry.id}><summary>{new Date(entry.receipt.closedAt).toLocaleString("th-TH")} · {entry.receipt.handCount} มือ</summary>
-            {entry.receipt.balances.map(row => <p key={row.name}>{row.name} · {money(row.cents)} THB</p>)}
+          {activeRoom.receipts.map((entry, index) => <details key={entry.id} open={index === 0 || undefined}><summary>{new Date(entry.receipt.closedAt).toLocaleString("th-TH")} · {entry.receipt.handCount} มือ</summary>
+            <ReceiptCard title={activeRoom.title} receipt={entry.receipt} />
             {host && <button type="button" disabled={unavailable} onClick={() => confirm("ลบใบสรุป?", "ลบใบสรุปนี้จากโต๊ะ", { op: "deleteReceipt", receipt: entry.id })}>ลบใบสรุป</button>}
           </details>)}
         </section>
@@ -353,7 +385,7 @@ export default function RoomsPage() {
             {due !== undefined && <span>{due ? `Call ${due} Chips` : "Check ได้"}</span>}
           </div>}
           {game ? <div className={`poker-felt ${game.seats.length === 2 ? "poker-heads-up" : ""}`}>
-            <div className="poker-center">
+            <div className={`poker-center ${styles.tablePulse}`} key={`${game.hand}-${game.phase === "finished" ? "award" : "deal"}`}>
               <div className="poker-felt-suits" aria-hidden="true">♠ ♥ ♣ ♦</div>
               <strong>{game.result ? pokerResultText(game.result) : "กองกลาง"}</strong>
               {game.phase !== "finished" && <><span className="poker-pot-label">Pot {pad} Chips</span><PokerChipStacks amount={pad}/></>}
@@ -374,7 +406,7 @@ export default function RoomsPage() {
                     <div className="poker-seat-stack">
                       <PokerChipStacks amount={seat.stack}/>
                       <div className="poker-seat-balances"><strong className="poker-seat-balance">{seat.stack} Chips</strong>
-                        {seat.netCents !== undefined && <span className={`poker-seat-money ${tone(seat.netCents)}`}>{signed(seat.netCents)} THB</span>}
+                        {seat.netCents !== undefined && <span className={`poker-seat-money ${tone(seat.netCents)}`}>{signed(seat.netCents)} Chips</span>}
                       </div>
                     </div>
                     {seat.lastMove && <span className="poker-seat-move">{pokerMoveText(seat.lastMove)}</span>}
@@ -416,7 +448,13 @@ export default function RoomsPage() {
               {inviteLink && <label>ลิงก์เข้าห้อง<input readOnly value={inviteLink} onFocus={event => event.currentTarget.select()} /></label>}
             </details>
             <div className={styles.buttons}>
-              <button type="button" onClick={async () => {
+              {inviteLink && <button type="button" onClick={async () => {
+                try {
+                  if (navigator.share) await navigator.share({ title: "เข้าร่วมโต๊ะ PokerM", url: inviteLink });
+                  else { await navigator.clipboard.writeText(inviteLink); setNotice("คัดลอกลิงก์เข้าห้องแล้ว"); }
+                } catch (cause) { if (!(cause instanceof DOMException && cause.name === "AbortError")) setError("แชร์ไม่ได้ ใช้ปุ่มคัดลอกลิงก์"); }
+              }}>แชร์คำเชิญ</button>}
+              <button type="button" disabled={!inviteLink} onClick={async () => {
                 try { await navigator.clipboard.writeText(inviteLink); setNotice("คัดลอกลิงก์เข้าห้องแล้ว"); }
                 catch { setError("คัดลอกไม่ได้ เลือกข้อความในช่องลิงก์เข้าห้อง"); }
               }}>คัดลอกลิงก์</button>
@@ -437,6 +475,7 @@ export default function RoomsPage() {
             {!active && <button className={styles.primary} disabled={unavailable || activeRoom.members.length < 2} onClick={() => void submit({ op: "start" })}>เริ่มมือใหม่</button>}
             {active && <button disabled={unavailable} onClick={() => void submit({ op: game?.paused ? "resume" : "pause" })}>{game?.paused ? "เล่นต่อ" : "พักเกม"}</button>}
             {active && <button disabled={unavailable} onClick={() => confirm("ยกเลิกมือนี้?", "คืน Chips ที่ลงในมือนี้", { op: "cancelHand" })}>ยกเลิกมือ</button>}
+            {activeRoom.canUndo && <button disabled={unavailable} onClick={() => confirm("ย้อนผลมือล่าสุด?", "คืนชิปที่จ่ายและกลับไปเลือกผู้ชนะใหม่", { op: "undoResult" })}>Undo ผลมือ</button>}
             {game?.phase === "finished" && <button disabled={unavailable} onClick={() => confirm("ปิดเกม?", "บันทึกใบสรุปและเปิดให้เริ่มเกมใหม่", { op: "archive" })}>ปิดเกม</button>}
           </div>
           {game?.phase === "showdown" && <form onSubmit={event => {

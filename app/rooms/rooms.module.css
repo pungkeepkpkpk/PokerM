@@ -144,3 +144,36 @@
 .shell .hero p { color:#e1e7ff; }
 .shell .panel { border-color:#dce2f2; box-shadow:0 7px 20px #172e5510; }
 .shell .studioPreview { background:#eef0fc; border-color:#e0e4f5; }
+
+.simulation { padding:8px 4px; font-size:.86rem; font-weight:700; }
+.glossary { display:grid; grid-template-columns:auto 1fr; gap:8px 12px; margin:0; }
+.glossary dt { font-weight:750; }
+.glossary dd { margin:0; }
+.skeleton span { display:block; height:1.2rem; border-radius:10px; background:#dce6f4; }
+.skeleton span:first-child { width:45%; }
+.skeleton span:last-child { height:clamp(120px, 34vw, 240px); }
+.receipt { display:grid; gap:12px; padding-block:12px; }
+.receipt h3 { margin:0; }
+.shareCard { display:grid; gap:8px; padding:clamp(16px, 4vw, 28px); color:#fff; border-radius:16px; background:linear-gradient(135deg,#151e45,#313687 65%,#5b34a6); }
+.shareCard strong { color:#b8f599; }
+.rankings { display:grid; gap:8px; padding:0; margin:0; list-style:none; }
+.rankings li { display:grid; grid-template-columns:1fr auto; gap:6px; padding:12px; border:1px solid #8093ad77; border-radius:12px; overflow-wrap:anywhere; }
+.rankings svg { width:min(100%, 360px); color:#5969db; }
+.rankings svg, .rankings small { grid-column:1/-1; }
+.award { width:fit-content; border-radius:8px; padding:4px 8px; background:#dcf7c6; color:#244739; font-size:.78rem; }
+.shell[data-dark] { color:#edf2ff; color-scheme:dark; }
+:global(body):has(.shell[data-dark]) { background:#111a2c; }
+.shell[data-dark] .panel { background:#1b2740; border-color:#465b7a; }
+.shell[data-dark] .secondaryLink,
+.shell[data-dark] button:not(.primary,.fold,.green,.sit,[aria-current]),
+.shell[data-dark] :is(input:not([type=checkbox]),select) { background:#243452; color:#edf2ff; border-color:#5f7393; }
+.shell[data-dark] :is(.role,.roomCode) { background:#243452; color:#edf2ff; }
+.shell[data-dark] .skeleton span { background:#374867; }
+.shell[data-dark] :global(.poker-player-controls) { color:#182a43; }
+.shell[data-dark] :global(.poker-seats) { color:#182a43; }
+@media (prefers-reduced-motion:no-preference) {
+  .skeleton span { animation:skeleton 1.4s ease-in-out infinite alternate; }
+  .tablePulse { animation:tablePulse .34s ease-out; }
+}
+@keyframes skeleton { to { opacity:.48; } }
+@keyframes tablePulse { from { opacity:.65; scale:.95; } }

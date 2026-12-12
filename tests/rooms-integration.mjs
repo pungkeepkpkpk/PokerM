@@ -100,7 +100,7 @@ try {
   await create(stranger, "Anonymous", randomUUID(), 401);
   await Promise.all([hostA, hostB, p1, p2, p3, p4, p5, stranger].map(c => c("", { op: "session" })));
   const nonce = randomUUID();
-  const [{ id: aId }, { id: bId }] = await Promise.all([create(hostA, "QA Table A", nonce), create(hostB, "QA Table B")]);
+  const [{ id: aId }, { id: bId }] = await Promise.all([hostA("", { op: "create", title: "QA Table A", requestId: nonce, stack: 300, sb: 1, bb: 2, blindMinutes: 5 }, 201), create(hostB, "QA Table B")]);
   assert.equal((await create(hostA, "QA Table A", nonce, 200)).id, aId);
   let a = await get(hostA, aId), b = await get(hostB, bId);
   assert.match(a.invite, /^[A-Z][0-9][A-Z][0-9][A-Z][0-9]$/);
@@ -196,6 +196,16 @@ try {
   a = await action(hostA, a, "settle", { winnerNames: [["A1"], ["A2"]] });
   assert.deepEqual(a.game.seats.map(seat => seat.stack), [300, 200, 100]);
   assert.equal(a.balances.reduce((sum, row) => sum + row.cents, 0), 0);
+  assert.equal(a.canUndo, true);
+  assert.equal((await get(p1, aId)).canUndo, false);
+  await action(p1, a, "undoResult", {}, 404);
+  a = await action(hostA, a, "undoResult");
+  assert.equal(a.game.phase, "showdown");
+  a = await action(hostA, a, "settle", { winnerNames: [["A1"], ["A2"]] });
+  assert.deepEqual(a.game.seats.map(seat => seat.stack), [300, 200, 100]);
+  assert.equal(a.clock.minutes, 5);
+  assert.ok(a.clock.startedAt <= Date.now());
+  assert.deepEqual(a.history.at(-1).participants.sort(), ["A1", "A2", "A3"]);
   let after = await action(p1, a, "sitOut");
   assert.equal(after.game.seats[0].sittingOut, true);
   after = await action(p1, after, "resumeSeat");
@@ -203,13 +213,22 @@ try {
   after = await action(p1, after, "adjustChips", { chips: -50 });
   after = await action(p2, after, "adjustChips", { chips: 80 });
   assert.deepEqual(after.game.seats.map(seat => seat.stack), [300, 200, 100]);
+  const currentSnapshot = await db.prepare("SELECT snapshot FROM game_rooms WHERE id=?").bind(aId).first();
+  const advanced = JSON.parse(currentSnapshot.snapshot);
+  advanced.clock.startedAt = Date.now() - 301_000;
+  await db.prepare("UPDATE game_rooms SET snapshot=? WHERE id=?").bind(JSON.stringify(advanced), aId).run();
   a = await action(hostA, after, "start");
+  assert.deepEqual([a.game.sb, a.game.bb], [2, 4]);
   assert.deepEqual(a.game.seats.map(seat => seat.stack + seat.total), [250, 280, 100]);
   assert.deepEqual(a.balances, after.balances);
   await action(hostA, a, "resetStats", {}, 409);
   a = await action(hostA, a, "cancelHand");
   a = await action(hostA, a, "archive");
   assert.equal(a.receipts.length, 1);
+  assert.equal(a.clock.startedAt, undefined);
+  const closed = a.receipts[0].receipt;
+  assert.equal(closed.history[0].pots.filter(pot => pot.winners).reduce((sum, pot) => sum + pot.amount, 0), 500);
+  assert.equal(closed.players.reduce((sum, seat) => sum + seat.stack + seat.cashedOut - seat.bought, 0), 0);
   a = await action(hostA, a, "resetStats");
   assert.deepEqual([a.history, a.balances, a.receipts], [[], [], []]);
   assert.deepEqual(await get(hostB, bId), bBefore);
@@ -304,7 +323,7 @@ try {
   console.log("PASS: six-character invites, case-insensitive legacy invites and attempt limit");
   console.log("PASS: real Passkey signatures, Host ownership continuity, standalone registration, replay, origin and sign-out");
   console.log("PASS: account Host recovery on a fresh client, owned-room lists, cross-room denial, legacy linking and old-cookie revocation");
-  console.log("PASS: scoped role matrix, two rooms, simulated unequal all-in and settlement, duplicate submit, Sit Out, next-hand virtual chips, scoped reset and audit redaction");
+  console.log("PASS: scoped role matrix, two rooms, simulated unequal all-in and settlement, duplicate submit, Sit Out, next-hand virtual chips, scoped reset, archive, blind timer, Undo and audit redaction");
 } finally {
   await mf.dispose();
 }

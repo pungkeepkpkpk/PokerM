@@ -37,6 +37,7 @@ type Member = { name: string; code: string };
 type Options = { stack: number; sb: number; bb: number };
 type Snapshot = {
   title: string;
+  clock?: { minutes: number; startedAt?: number };
   options: Options;
   members: Record<string, Member>;
   game: ReturnType<typeof applyPoker>;
@@ -46,7 +47,7 @@ type Snapshot = {
 type Room = { id: string; invite: string; host: string; owner_account: string | null; revision: number; snapshot: string };
 type Role = "Host" | "Player";
 
-const hostOps = new Set(["configure", "start", "cancelHand", "pause", "resume", "settle", "archive", "resetStats", "deleteReceipt", "removePlayer"]);
+const hostOps = new Set(["configure", "start", "undoResult", "cancelHand", "pause", "resume", "settle", "archive", "resetStats", "deleteReceipt", "removePlayer"]);
 const playerOps = new Set(["act", "sitOut", "resumeSeat", "adjustChips"]);
 const bad = (message: string, status = 400) => response({ message }, status);
 const missing = () => bad("ไม่พบโต๊ะหรือคุณไม่มีสิทธิ์เข้าโต๊ะนี้", 404);
@@ -107,6 +108,7 @@ function projectRoom(room: Room, state: Snapshot, actor: string | undefined, rol
     id: room.id, title: state.title, revision: room.revision, role, options: state.options,
     invite: role === "Host" ? room.invite.toUpperCase() : undefined, members: Object.values(state.members).map(member => member.name),
     seat: seat?.name, game, actions, you, street, pots, dealerDue,
+    clock: state.clock, canUndo: role === "Host" && state.game?.phase === "finished" && state.game.payouts?.hand === state.game.hand,
     needsOwnerLink: role === "Host" && room.owner_account === null,
     history: state.game?.history ?? [],
     balances: mergePokerBalances(state.balances, pokerBalances(state.game)).filter(row => row.cents !== 0),
@@ -249,7 +251,9 @@ export async function POST(req: Request) {
       const id = hash(account + ":" + body.requestId).slice(0, 32);
       const previous = await readRoom(db, "id", id);
       if (previous?.owner_account === account) return response({ id });
-      const state: Snapshot = { title, options, members: {}, game: null, balances: [], receipts: [] };
+      const minutes = body.blindMinutes ?? 0;
+      if (typeof minutes !== "number" || !Number.isInteger(minutes) || minutes < 0 || minutes > 120) return bad("ตรวจระยะเวลาต่อระดับบลายด์");
+      const state: Snapshot = { title, options, ...(minutes ? { clock: { minutes } } : {}), members: {}, game: null, balances: [], receipts: [] };
       for (let attempt = 0; attempt < 8; attempt += 1) {
         const mutation = key();
         const [insert] = await db.batch([
@@ -331,6 +335,7 @@ export async function POST(req: Request) {
       state.receipts.unshift({ id: key(), receipt });
       state.balances = mergePokerBalances(state.balances, pokerBalances(state.game));
       state.game = null;
+      if (state.clock) delete state.clock.startedAt;
     } else if (op === "removePlayer") {
       const entry = Object.entries(state.members).find(([, member]) => member.name === body.name);
       if (!entry) return missing();
@@ -341,7 +346,18 @@ export async function POST(req: Request) {
       // The client never chooses the code, acting player or role.
       state.game = runGame(state, op, { code: seat!.code, action: body.move, amount: body.amount, chips: body.chips }, false);
     } else {
-      if (op === "start" && !state.game) state.game = seedGame(state);
+      if (op === "start") {
+        if (!state.game) state.game = seedGame(state);
+        if (state.clock) {
+          const now = Date.now();
+          state.clock.startedAt ??= now;
+          const levels = Math.floor((now - state.clock.startedAt) / (state.clock.minutes * 60_000));
+          const multiplier = 2 ** Math.min(20, Math.max(0, levels));
+          const big = Math.min(1_000_000, state.options.bb * multiplier);
+          state.game.sb = Math.min(big - 1, state.options.sb * multiplier);
+          state.game.bb = big;
+        }
+      }
       state.game = runGame(state, op, op === "settle" ? { winnerNames: body.winnerNames } : {});
     }
     if (JSON.stringify(state).length > 750_000) return bad("พื้นที่บันทึกโต๊ะเต็ม กรุณาลบใบสรุปเก่า", 409);

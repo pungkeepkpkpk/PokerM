@@ -1,0 +1,23 @@
+{
+  "name": "PokerM",
+  "short_name": "PokerM",
+  "id": "/",
+  "start_url": "/",
+  "scope": "/",
+  "lang": "th",
+  "display": "standalone",
+  "theme_color": "#151e45",
+  "background_color": "#111a2c",
+  "icons": [
+    {
+      "src": "/pokerm-192.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "/pokerm-512.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    }
+  ]
+}
