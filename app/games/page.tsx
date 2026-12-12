@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import BottomNavigation from "../bottom-navigation";
 import { ArrowLeft, LayoutGrid, Spade } from "lucide-react";
 
 export const metadata: Metadata = { title: "เลือกเกม | ยอดเงินในวง" };
@@ -30,7 +31,7 @@ export default function GamesPage() {
         <a className="outline sign ledger-login" href="/rooms?mode=login">ล็อกอิน</a>
       </div>
     </header>
-    <main className="shell game-catalog">
+    <main className="shell game-catalog dashboard-safe">
       <a className="game-back" href="/"><ArrowLeft aria-hidden="true"/> หน้าแรก</a>
       <section className="welcome-cover game-catalog-heading">
         <h1>เลือกเกม</h1>
@@ -44,5 +45,6 @@ export default function GamesPage() {
         </li>)}
       </ul>
     </main>
+    <BottomNavigation active="home"/>
   </>;
 }

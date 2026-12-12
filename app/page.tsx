@@ -11,6 +11,7 @@ import PokerRecords from "./poker-records";
 import Poker from "./poker";
 import LiveView from "./live-view";
 import ConfirmAction from "./confirm-action";
+import BottomNavigation from "./bottom-navigation";
 
 type Player = {id:string; name:string};
 type Round = {id:string; number:number; entries:{id:string; cents:number}[]};
@@ -525,13 +526,13 @@ export default function LedgerPage() {
       </div>
     </header>
     {state?.mode==="admin"&&confirm&&<ConfirmAction {...confirmDetails} onConfirm={confirmChange} onCancel={()=>setConfirm(null)}/>}
-    <main className={`shell ${roundTab?"round-shell":""} ${!home&&pokerSelected?"poker-theme":""}`}>
+    <main className={`shell ${home&&!seatInvite&&!pokerEntry?"dashboard-safe":""} ${roundTab?"round-shell":""} ${!home&&pokerSelected?"poker-theme":""}`}>
       {(error||info)&&<div role={error?"alert":"status"} className={`notice ${error?"warn":"success"}`}>
         {error?<CircleAlert aria-hidden="true"/>:<Check aria-hidden="true"/>}<span>{error||info}</span>
         {error&&state?.mode==="admin"&&<button onClick={()=>void refresh()} className="text-button">โหลดข้อมูลล่าสุด</button>}
       </div>}
       {!state&&<p className="muted loading">{error?"โหลดเว็บไม่ได้":"กำลังโหลด…"}</p>}
-      {state&&home&&<section className="welcome">
+      {state&&home&&<section className={`welcome ${!universalEntry&&!seatInvite&&!pokerEntry&&!setupActive&&!loginOpen?"dashboard-welcome":""}`}>
         <div className="welcome-cover">
           <div className="table-mark" aria-hidden="true">♠</div>
           <h1>ยอดเงินในวง</h1>
@@ -651,5 +652,6 @@ export default function LedgerPage() {
         </div>
       </>}
     </main>
+    {home&&!seatInvite&&!pokerEntry&&<BottomNavigation active="home"/>}
   </>;
 }

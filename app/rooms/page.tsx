@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import qrcode from "qrcode-generator";
+import BottomNavigation from "../bottom-navigation";
 import ProfileStudio, { PlayerAvatar, type RoomProfile } from "./profile-studio";
 import { profileDefaults } from "../../lib/room-profile.mjs";
 import { usePasskey } from "../../lib/passkey-browser.mjs";
@@ -208,6 +209,8 @@ export default function RoomsPage() {
   const yourTurn = playingPage && Boolean(actions) && !offline;
   const due = playingPage ? actions?.due : activeRoom?.dealerDue;
   const mode = route.mode || "";
+  const accountView = mode === "login" || mode === "cosmetics";
+  const statistics = mode === "stats";
   const returnPath = route.table ? "/rooms?" + new URLSearchParams({table: route.table, page: route.page}) : "/rooms" + (mode ? "?mode=" + mode : "");
   const signIn = "/signin-with-chatgpt?return_to=" + encodeURIComponent(returnPath);
   const [supportsPasskey, setSupportsPasskey] = useState(false);
@@ -274,7 +277,7 @@ export default function RoomsPage() {
     void submit({ op: "join", invite: String(data.get("invite")).trim().toLowerCase(), name: data.get("name") });
   }
 
-  return <main className={`${styles.shell} poker-theme poker-workspace`} data-your-turn={yourTurn || undefined} data-table-theme={profile.table} data-chip-theme={profile.chips} lang="th">
+  return <main className={`${styles.shell} poker-theme poker-workspace ${route.table ? "" : "dashboard-safe"}`} data-your-turn={yourTurn || undefined} data-table-theme={profile.table} data-chip-theme={profile.chips} lang="th">
     <div className={styles.roomContent}>
     <header className={styles.header}>
       <a className={styles.brand} href="/">♠ ยอดเงินในวง</a>
@@ -293,8 +296,8 @@ export default function RoomsPage() {
       {owner?.enabled && !owner.signedIn && hostLogin()}
       <button type="button" onClick={() => go()}>กลับหน้าเข้าโต๊ะ</button>
     </section> : !activeRoom ? <>
-      <section className={`hero ${styles.hero}`}><h1>{mode === "create" ? "สร้างห้อง" : mode === "join" ? "เข้าร่วมห้อง" : mode === "login" ? "บัญชี Poker" : "ห้อง Poker"}</h1>
-        <p>{mode === "create" ? "ตั้งค่าชิปเริ่มต้นและ Blind ก่อนส่ง QR ให้ผู้เล่น" : mode === "join" ? "ใช้รหัสจาก Host แล้วเลือกชื่อที่ใช้บนโต๊ะ" : mode === "login" ? owner?.signedIn ? "ปรับสกินและธีมที่ใช้กับบัญชีของคุณ" : "เข้าสู่ระบบเพื่อสร้างห้องและเก็บการตั้งค่าของคุณ" : "สร้างโต๊ะหรือเข้าร่วมด้วยชิปจำลอง"}</p>
+      <section className={`hero ${styles.hero}`}><h1>{mode === "create" ? "สร้างห้อง" : mode === "join" ? "เข้าร่วมห้อง" : mode === "cosmetics" ? "Cosmetics" : statistics ? "สถิติ" : mode === "login" ? "บัญชี Poker" : "ห้อง Poker"}</h1>
+        <p>{mode === "create" ? "ตั้งค่าชิปเริ่มต้นและ Blind ก่อนส่ง QR ให้ผู้เล่น" : mode === "join" ? "ใช้รหัสจาก Host แล้วเลือกชื่อที่ใช้บนโต๊ะ" : mode === "cosmetics" ? "ปรับสกิน ธีมโต๊ะ และธีมชิป" : statistics ? "ดูสถิติและประวัติของแต่ละเกม" : mode === "login" ? "จัดการบัญชีและวิธีเข้าสู่ระบบ" : "สร้างโต๊ะหรือเข้าร่วมด้วยชิปจำลอง"}</p>
       </section>
       <div className={styles.grid}>
         {(!mode || mode === "create") && <section className={styles.panel}><h2>{owner?.signedIn ? "ตั้งค่าโต๊ะ" : "ล็อกอินก่อนสร้างห้อง"}</h2>
@@ -312,14 +315,15 @@ export default function RoomsPage() {
           </form>
           {owner?.enabled && !owner.signedIn && <details><summary>สมัครบัญชีหรือเข้าสู่ระบบ</summary>{hostLogin()}</details>}
         </section>}
-        {mode === "login" && !owner?.signedIn && <section className={styles.panel}><h2>ล็อกอินหรือสร้างบัญชี</h2>{owner?.enabled ? hostLogin() : <p>กำลังตรวจสถานะบัญชี…</p>}</section>}
+        {(accountView || statistics) && !owner?.signedIn && <section className={styles.panel}><h2>ล็อกอินหรือสร้างบัญชี</h2>{owner?.enabled ? hostLogin() : <p>กำลังตรวจสถานะบัญชี…</p>}</section>}
       </div>
+      {statistics && <section className={styles.panel}><h2>Universal Game</h2><p>ดูยอดสุทธิและสรุปรายรอบจากหน้าจดยอด</p><a className={styles.secondaryLink} href="/?game=universal">เปิด Universal Game</a></section>}
       {owner?.signedIn && mode !== "join" && <section className={styles.panel}>
-        <h2>{mode === "login" ? "ตั้งค่าบัญชี" : "โต๊ะของฉัน"}</h2>
-        {mode === "login" && <ProfileStudio profile={profile} onSave={saveProfile}/>}
-        <div className={styles.buttons}>{supportsPasskey && <button type="button" disabled={busy} onClick={() => void passkey("register")}>{owner.hasPasskey ? "เพิ่ม Passkey สำรอง" : "เพิ่ม Passkey"}</button>}
-          <button type="button" disabled={busy} onClick={() => void passkey("signout")}>ออกจากระบบ Host</button></div>
-        {owner.tables.length ? <div className={styles.buttons}>{owner.tables.map(table => <button type="button" key={table.id} onClick={() => go(table.id)}>{table.title}</button>)}</div> : <p>ยังไม่มีโต๊ะในบัญชีนี้</p>}
+        <h2>{mode === "cosmetics" ? "สกินและธีม" : mode === "login" ? "วิธีเข้าสู่ระบบ" : statistics ? "สถิติ Poker" : "โต๊ะของฉัน"}</h2>
+        {mode === "cosmetics" && <ProfileStudio profile={profile} onSave={saveProfile}/>}
+        {mode === "login" && <div className={styles.buttons}>{supportsPasskey && <button type="button" disabled={busy} onClick={() => void passkey("register")}>{owner.hasPasskey ? "เพิ่ม Passkey สำรอง" : "เพิ่ม Passkey"}</button>}
+          <button type="button" disabled={busy} onClick={() => void passkey("signout")}>ออกจากระบบ Host</button></div>}
+        {mode !== "cosmetics" && mode !== "login" && (owner.tables.length ? <div className={styles.buttons}>{owner.tables.map(table => <button type="button" key={table.id} onClick={() => go(table.id, statistics ? "stats" : "table")}>{table.title}</button>)}</div> : <p>ยังไม่มีโต๊ะในบัญชีนี้</p>)}
       </section>}
     </> : <>
       <section className={`hero ${styles.hero}`}><h1>{activeRoom.title}</h1><p>SB {activeRoom.options.sb} / BB {activeRoom.options.bb}</p></section>
@@ -458,6 +462,7 @@ export default function RoomsPage() {
       </>}
     </>}
     </div>
+    {!route.table && <BottomNavigation active={statistics ? "statistics" : mode === "cosmetics" ? "cosmetics" : mode === "login" ? "profile" : "home"}/>}
         {playingPage && actions && player && <section className={`panel poker-controls poker-player-controls poker-dock ${styles.panel}`} aria-label="ปุ่มเล่น">
           <div className="poker-control-heading"><strong>ถึงตาคุณ</strong><span>{player.name} · {player.stack} Chips</span></div>
           <div className="poker-action-buttons">

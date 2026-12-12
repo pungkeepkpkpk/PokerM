@@ -31,7 +31,7 @@ export async function GET(req: Request) {
   if (!code && !state && !url.searchParams.has("error")) {
     const nonce = newToken(), verifier = newToken(), challengeState = newToken();
     const mode = url.searchParams.get("mode");
-    const next = mode === "create" ? "/rooms?mode=create" : mode === "join" ? "/rooms?mode=join" : "/rooms?mode=login";
+    const next = ["create", "join", "cosmetics", "stats"].includes(mode ?? "") ? "/rooms?mode=" + mode : "/rooms?mode=login";
     const endpoint = new URL("https://accounts.google.com/o/oauth2/v2/auth");
     endpoint.search = new URLSearchParams({
       client_id: client, redirect_uri: callback, response_type: "code", scope: "openid",
@@ -57,7 +57,7 @@ export async function GET(req: Request) {
     const { payload } = await jwtVerify(data.id_token, keys, { audience: client, issuer: ["https://accounts.google.com", "accounts.google.com"] });
     if (!payload.sub || payload.nonce !== flow.nonce) return failed();
     const owner = "google:" + createHash("sha256").update(payload.sub).digest("hex");
-    const next = ["/rooms?mode=create", "/rooms?mode=join", "/rooms?mode=login"].includes(flow.next) ? flow.next : "/rooms";
+    const next = ["/rooms?mode=create", "/rooms?mode=join", "/rooms?mode=login", "/rooms?mode=cosmetics", "/rooms?mode=stats"].includes(flow.next) ? flow.next : "/rooms";
     return addState(await issueRoomSession(binding.DB, req, owner, Date.now(), redirect(next)), "", 0);
   } catch {
     return failed();
