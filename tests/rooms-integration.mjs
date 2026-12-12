@@ -324,15 +324,31 @@ try {
   const standaloneOptions = await standalone("passkey/register-options");
   await standalone("passkey/register-finish", ownDevice.registration(standaloneOptions));
   assert.deepEqual((await standalone(undefined, undefined, 200, "?owned=1")).tables, []);
-  const { id: gateId } = await create(hostA, "Gate");
+  const { id: gateId } = await hostA("", {
+    op: "create", title: "Gate", stack: 300, sb: 1, bb: 2,
+    requestId: randomUUID(), blindMinutes: 5, blindGrowth: 50,
+  }, 201);
   let gate = await get(hostA, gateId);
   gate = await action(hostA, gate, "setEntry", { entry: "approval" });
   const applicant = client(), newDevice = client(), third = client(), fourth = client();
   await Promise.all([applicant, newDevice, third, fourth].map(send => send("", { op: "session" })));
-  assert.deepEqual(await join(applicant, gate, "Guest QA", 202), { pending: true });
+  const initialRequest = (await join(applicant, gate, "Guest QA", 202)).pending;
+  const status = (send, pending) => send("", { op: "joinStatus", ...pending });
+  assert.deepEqual(await status(applicant, initialRequest), { status: "pending" });
+  assert.deepEqual(await status(third, initialRequest), { status: "unavailable" });
   await get(applicant, gateId, 404);
   gate = await get(hostA, gateId);
-  gate = await action(hostA, gate, "approveJoin", { id: gate.pending[0].id });
+  gate = await action(hostA, gate, "rejectJoin", { id: initialRequest.id });
+  assert.deepEqual(await status(applicant, initialRequest), { status: "rejected" });
+  assert.deepEqual(await status(applicant, initialRequest), { status: "rejected" });
+  assert.deepEqual((await get(hostA, gateId)).pending, []);
+  const beforeRotate = (await join(applicant, gate, "Guest QA", 202)).pending;
+  gate = await action(hostA, await get(hostA, gateId), "rotateInvite");
+  assert.deepEqual(await status(applicant, beforeRotate), { status: "unavailable" });
+  const finalRequest = (await join(applicant, gate, "Guest QA", 202)).pending;
+  gate = await action(hostA, await get(hostA, gateId), "approveJoin", { id: finalRequest.id });
+  gate = await action(hostA, gate, "rotateInvite");
+  assert.deepEqual(await status(applicant, finalRequest), { status: "approved", id: gateId });
   assert.equal((await join(applicant, gate, "Guest QA")).id, gateId);
   const seat = await get(applicant, gateId);
   assert.deepEqual(await applicant(`?table=${gateId}&since=${seat.revision}&role=Player`), { unchanged: true, revision: seat.revision });
@@ -355,6 +371,18 @@ try {
   gate = await action(hostA, gate, "setEntry", { entry: "open" });
   await Promise.all([join(third, gate, "Third"), join(fourth, gate, "Fourth")]);
   assert.deepEqual((await get(hostA, gateId)).members.sort(), ["Fourth", "Guest QA", "Third"]);
+  gate = await action(hostA, await get(hostA, gateId), "start");
+  gate = await action(hostA, gate, "pause");
+  const clockFixture = await db.prepare("SELECT snapshot FROM game_rooms WHERE id=?").bind(gateId).first();
+  const clockState = JSON.parse(clockFixture.snapshot);
+  clockState.clock.elapsed = 301_000;
+  await db.prepare("UPDATE game_rooms SET snapshot=? WHERE id=?").bind(JSON.stringify(clockState), gateId).run();
+  gate = await get(hostA, gateId);
+  assert.equal(gate.clock.startedAt, undefined);
+  assert.deepEqual([gate.game.sb, gate.game.bb], [1, 2]);
+  gate = await action(hostA, gate, "cancelHand");
+  gate = await action(hostA, gate, "start");
+  assert.deepEqual([gate.game.sb, gate.game.bb], [2, 3]);
   const adminViewer = await mf.dispatchFetch(origin + "/api/ledger", { method: "POST", headers: {
     origin, "content-type": "application/json", cookie: "__Host-circle-admin=" + testOwnerToken,
   }, body: JSON.stringify({ action: "viewer", key: "b".repeat(64) }) });

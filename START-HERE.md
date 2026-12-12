@@ -1,6 +1,6 @@
-# ยอดเงินในวง | Poker QA
+# PokerM — ตั้งค่าและทดสอบในเครื่อง
 
-ซอร์สจากสาขา `poker-multi-table-qa` คอมมิต `c9996dd` (เว็บ QA หลายโต๊ะพร้อม Host recovery และ responsive layout)
+คู่มือนี้ใช้กับซอร์ส PokerM ใน checkout ปัจจุบัน รวมถึงโหมดหลายโต๊ะที่ /rooms
 
 ## รันในเครื่อง
 

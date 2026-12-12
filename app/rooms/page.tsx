@@ -28,7 +28,7 @@ type Room = {
   recoveryCode?: string;
 };
 type Page = "table" | "dealer" | "stats";
-type Location = { table: string; page: Page; mode?: string; invite?: string };
+type Location = { recover?: boolean; table: string; page: Page; mode?: string; invite?: string };
 const avatars: Record<string, string> = { spade: "♠", heart: "♥", club: "♣", diamond: "♦" };
 const pages: { id: Page; label: string }[] = [{ id: "table", label: "โต๊ะเล่น" }, { id: "dealer", label: "Dealer" }, { id: "stats", label: "สถิติ" }];
 const initial: Location = { table: "", page: "table" };
@@ -40,7 +40,7 @@ function readLocation(): Location {
   const linked = new URLSearchParams(url.hash.slice(1)).get("join") ?? "";
   const valid = /^(?:[a-z][0-9][a-z][0-9][a-z][0-9]|[a-f0-9]{32})$/i.test(linked) ? linked : "";
   if (valid) sessionStorage.setItem("circle-invite", valid);
-  return { table: url.searchParams.get("table") ?? "", page: page === "dealer" || page === "stats" ? page : "table", mode,
+  return { recover: url.searchParams.get("recover") === "1", table: url.searchParams.get("table") ?? "", page: page === "dealer" || page === "stats" ? page : "table", mode,
     invite: mode === "join" ? valid || sessionStorage.getItem("circle-invite") || "" : "" };
 }
 
@@ -49,10 +49,20 @@ class RoomRequestError extends Error {
 }
 
 async function request<T>(query = "", body?: Record<string, unknown>, signal?: AbortSignal): Promise<T> {
-  const res = await fetch("/api/rooms" + query, body
-    ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal }
-    : { cache: "no-store", signal });
-  const payload = await res.json() as T & { message?: string };
+  const timeout = AbortSignal.timeout(10_000);
+  const combined = signal ? AbortSignal.any([signal, timeout]) : timeout;
+  let res: Response;
+  let payload: T & { message?: string };
+  try {
+    res = await fetch("/api/rooms" + query, body
+      ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal: combined }
+      : { cache: "no-store", signal: combined });
+    payload = await res.json();
+  } catch {
+    throw new Error(body && body.op !== "joinStatus"
+      ? "ยังยืนยันผลไม่ได้ โปรดตรวจสถานะโต๊ะก่อนส่งคำสั่งอีกครั้ง"
+      : "เชื่อมต่อไม่ได้ ลองตรวจสัญญาณแล้วกดอีกครั้ง");
+  }
   if (!res.ok) throw new RoomRequestError(payload.message ?? "เชื่อมต่อไม่ได้", res.status);
   return payload;
 }
@@ -77,7 +87,8 @@ export default function RoomsPage() {
   const [guide, setGuide] = useState(false);
   const [loading, setLoading] = useState(true);
   const [offline, setOffline] = useState(false);
-  const [pendingApproval, setPendingApproval] = useState(false);
+  const [pendingApproval, setPendingApproval] = useState<{ table: string; id: string } | null>(null);
+  const [copiedRecovery, setCopiedRecovery] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -114,7 +125,7 @@ export default function RoomsPage() {
     history.pushState(null, "", url);
     setNotice("");
     setError("");
-    setPendingApproval(false);
+    setPendingApproval(null);
     setRecovery(null);
     setRoute({ table, page });
   }
@@ -188,12 +199,25 @@ export default function RoomsPage() {
     setError("");
     setNotice("");
     try {
-      if (action.op === "create" || action.op === "join" || action.op === "recoverMember") {
+      if (action.op === "joinStatus") {
+        const data = await request<{ status: string; id?: string }>("", action);
+        if (data.status === "approved" && data.id) {
+          sessionStorage.removeItem("circle-invite");
+          go(data.id);
+        } else if (data.status === "pending") {
+          setNotice("คำขอยังรอ Host อนุมัติ");
+        } else {
+          setPendingApproval(null);
+          setError(data.status === "rejected"
+            ? "Host ปฏิเสธคำขอแล้ว หากต้องการลองอีกครั้ง ให้เลือกส่งคำขอใหม่"
+            : "คำขอนี้ใช้ไม่ได้แล้ว คำเชิญอาจเปลี่ยนหรือ Host ปิดรับผู้เล่น ขอรหัสล่าสุดจาก Host");
+        }
+      } else if (action.op === "create" || action.op === "join" || action.op === "recoverMember") {
         if (action.op !== "create") await request("", { op: "session" });
         if (action.op === "create" && !createId.current) createId.current = crypto.randomUUID();
-        const data = await request<{ id?: string; pending?: boolean }>("", { ...action, requestId: createId.current });
+        const data = await request<{ id?: string; pending?: { table: string; id: string } }>("", { ...action, requestId: createId.current });
         if (data.pending) {
-          setPendingApproval(true);
+          setPendingApproval(data.pending);
           setNotice("ส่งคำขอแล้ว เมื่อ Host อนุมัติ ให้กดตรวจสถานะเพื่อเข้าโต๊ะ");
           return;
         }
@@ -208,7 +232,10 @@ export default function RoomsPage() {
         if (action.op === "approveJoin") setNotice("อนุมัติแล้ว ผู้เล่นกดตรวจสถานะเพื่อเข้าโต๊ะได้");
         if (action.op === "setEntry") setNotice("บันทึกการรับผู้เล่นแล้ว");
         if (action.op === "rejectJoin") setNotice("นำคำขอออกแล้ว");
-        if (data.recoveryCode) setRecovery({ table: data.id, name: String(action.name), code: data.recoveryCode });
+        if (data.recoveryCode) {
+          setCopiedRecovery(false);
+          setRecovery({ table: data.id, name: String(action.name), code: data.recoveryCode });
+        }
         if (action.op === "archive") go(data.id, "stats");
         if (action.op === "act" && (owner?.profile?.sound ?? true)) {
           const path = action.move === "fold" ? "/poker-audio/fold-failure.mp3" : "/poker-audio/raise-register.mp3";
@@ -309,6 +336,10 @@ export default function RoomsPage() {
 
   function join(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (pendingApproval) {
+      void submit({ op: "joinStatus", ...pendingApproval });
+      return;
+    }
     const data = new FormData(event.currentTarget);
     void submit({ op: "join", invite: String(data.get("invite")).trim().toLowerCase(), name: data.get("name") });
   }
@@ -344,7 +375,8 @@ export default function RoomsPage() {
     {!showDock && error && <p className={styles.feedback} data-kind="error" role="alert">⚠ {error}</p>}
     {!showDock && <div role="status">{notice ? <p className={styles.feedback} data-kind={pendingApproval ? "waiting" : "success"}>{notice}</p> : busy ? <p className={styles.feedback} data-kind="waiting">กำลังส่งคำสั่ง…</p> : null}</div>}
     {loading && !activeRoom ? <section className={`${styles.panel} ${styles.skeleton}`} role="status" aria-label="กำลังโหลดโต๊ะ"><span /><span /><span /></section> : route.table && !activeRoom ? <section className={styles.panel}>
-      <h1>เข้าโต๊ะไม่ได้</h1><p>ตรวจลิงก์หรือใช้ชื่อและรหัสเชิญเพื่อเข้าที่นั่ง</p>
+      <h1>เข้าโต๊ะไม่ได้</h1><p>ตรวจลิงก์กับ Host หากเคยมีที่นั่งแล้ว ให้ขอรหัสกู้จาก Host เพื่อเข้าที่นั่งเดิม</p>
+      <a className={styles.secondaryLink} href="/rooms?mode=join&recover=1">กู้ที่นั่งเดิม</a>
       {owner?.enabled && !owner.signedIn && hostLogin()}
       <button type="button" onClick={() => go()}>กลับหน้าเข้าโต๊ะ</button>
     </section> : !activeRoom ? <>
@@ -367,11 +399,11 @@ export default function RoomsPage() {
         </section>}
         {(!mode || mode === "join") && <section className={styles.panel}><h2>{owner?.signedIn ? "เข้าด้วยบัญชี" : "เข้าด้วย Guest"}</h2>
           <form onSubmit={join}>
-            <label>รหัสเชิญ<input key={route.invite || "manual"} name="invite" defaultValue={route.invite || ""} autoCapitalize="characters" spellCheck={false} autoComplete="off" required maxLength={32} placeholder="เช่น A1B2C3" /></label>
-            <label>ชื่อที่ใช้เล่น<input name="name" maxLength={30} required /></label>
-            <button className={styles.primary} disabled={busy}>{busy ? "กำลังตรวจสิทธิ์…" : pendingApproval ? "ตรวจสถานะคำขอ" : owner?.signedIn ? "เข้าร่วมโต๊ะ" : "เข้าร่วมแบบ Guest"}</button>
+            <div className={styles.joinFields} hidden={Boolean(pendingApproval)}><label>รหัสเชิญ<input key={route.invite || "manual"} name="invite" defaultValue={route.invite || ""} autoCapitalize="characters" spellCheck={false} autoComplete="off" required maxLength={32} placeholder="เช่น A1B2C3" /></label>
+            <label>ชื่อที่ใช้เล่น<input name="name" maxLength={30} required /></label></div>
+            <button className={styles.primary} disabled={busy}>{busy ? "กำลังตรวจสิทธิ์…" : pendingApproval ? "ตรวจสถานะคำขอ" : error?.startsWith("Host ปฏิเสธ") ? "ส่งคำขอใหม่" : owner?.signedIn ? "เข้าร่วมโต๊ะ" : "เข้าร่วมแบบ Guest"}</button>
           </form>
-          <details><summary>กู้ที่นั่งเดิม</summary>
+          <details open={route.recover || undefined}><summary>กู้ที่นั่งเดิม</summary>
             <form onSubmit={event => {
               event.preventDefault();
               void submit({ op: "recoverMember", recovery: new FormData(event.currentTarget).get("recovery") });
@@ -546,9 +578,9 @@ export default function RoomsPage() {
                 <input readOnly value={recovery.code} onFocus={event => event.currentTarget.select()} />
               </label><div className={styles.buttons}>
                 <button type="button" onClick={async () => {
-                  try { await navigator.clipboard.writeText(recovery.code); setNotice("คัดลอกรหัสกู้ที่นั่งแล้ว"); }
+                  try { await navigator.clipboard.writeText(recovery.code); setCopiedRecovery(true); }
                   catch { setError("เลือกข้อความในช่องรหัสกู้ที่นั่งเพื่อคัดลอก"); }
-                }}>คัดลอกรหัส</button>
+                }}>{copiedRecovery ? "คัดลอกแล้ว" : "คัดลอกรหัส"}</button>
                 <button type="button" onClick={() => setRecovery(null)}>ซ่อนรหัส</button>
               </div>
             </div>}

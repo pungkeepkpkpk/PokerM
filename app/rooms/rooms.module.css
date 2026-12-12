@@ -209,3 +209,5 @@
 .shell .settingsDetails summary { min-height:44px; align-content:center; }
 .shell :global(.poker-dock) [role="status"]:empty { display:none; }
 .shell :global(.poker-dock) .feedback { margin-bottom:0 !important; }
+
+.joinFields:not([hidden]) { display:grid; gap:10px; }

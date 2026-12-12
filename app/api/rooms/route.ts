@@ -34,7 +34,7 @@ async function allowJoinAttempt(db: D1Database, req: Request) {
   ]);
   return result.results.length !== 0;
 }
-type Member = { name: string; code: string; recovery?: { digest: string; expires: number } };
+type Member = { name: string; code: string; approvalId?: string; recovery?: { digest: string; expires: number } };
 type Options = { stack: number; sb: number; bb: number };
 type Snapshot = {
   title: string;
@@ -42,6 +42,7 @@ type Snapshot = {
   turnNonce?: string;
   entry?: "open" | "approval" | "locked";
   pending?: Record<string, { id: string; name: string }>;
+  rejected?: { id: string; actor: string }[];
   options: Options;
   members: Record<string, Member>;
   game: ReturnType<typeof applyPoker>;
@@ -303,10 +304,11 @@ export async function POST(req: Request) {
     if ((op === "join" || op === "recoverMember") && !await allowJoinAttempt(db, req)) return bad("ลองรหัสบ่อยเกินไป รอสักครู่แล้วลองอีกครั้ง", 429);
     const recovery = op === "recoverMember" && typeof body.recovery === "string"
       ? /^([a-f0-9]{32})\.([a-f0-9]{48})$/i.exec(body.recovery.trim()) : null;
-    if (op === "recoverMember" && (!recovery || !actor)) return missing();
+    if (op === "recoverMember" && !recovery) return bad("ตรวจรูปแบบรหัสกู้ที่นั่ง แล้ววางรหัสทั้งหมดจาก Host");
+    if (op === "recoverMember" && !actor) return missing();
     for (let attempt = 0; attempt < (op === "join" || op === "act" ? 5 : 1); attempt++) {
       const room = await readRoom(db, op === "join" ? "invite" : "id", op === "join" ? body.invite : recovery?.[1].toLowerCase() ?? body.table);
-      if (!room) return missing();
+      if (!room) return op === "join" ? bad("รหัสเชิญไม่ถูกต้องหรือถูกเปลี่ยนแล้ว ขอรหัสล่าสุดจาก Host", 404) : missing();
       const state: Snapshot = JSON.parse(room.snapshot);
       const role = audience(room, state, actor, account);
       if (op === "linkOwner") {
@@ -324,6 +326,13 @@ export async function POST(req: Request) {
         room.revision++;
         return response(projectRoom(room, state, actor, "Host"));
       }
+      if (op === "joinStatus") {
+        if (!actor || typeof body.id !== "string" || !/^[a-f0-9]{32}$/.test(body.id)) return missing();
+        if (state.members[actor]?.approvalId === body.id) return response({ status: "approved", id: room.id });
+        if (state.pending?.[actor]?.id === body.id) return response({ status: "pending" });
+        if (state.rejected?.some(item => item.id === body.id && item.actor === actor)) return response({ status: "rejected" });
+        return response({ status: "unavailable" });
+      }
       if (op === "join") {
         if (!actor) return missing();
         if (state.members[actor]) return response({ id: room.id });
@@ -334,11 +343,11 @@ export async function POST(req: Request) {
         if (Object.keys(state.members).length >= 9) return bad("ที่นั่งเต็มแล้ว", 409);
         if (state.entry === "approval") {
           state.pending ??= {};
-          if (state.pending[actor]?.name === name) return response({ pending: true }, 202);
+          if (state.pending[actor]?.name === name) return response({ pending: { table: room.id, id: state.pending[actor].id } }, 202);
           if (!state.pending[actor] && Object.keys(state.pending).length >= 18) return bad("รายการรออนุมัติเต็มแล้ว", 409);
           state.pending[actor] = { id: key(), name };
           if (!await update(db, room, state)) continue;
-          return response({ pending: true }, 202);
+          return response({ pending: { table: room.id, id: state.pending[actor].id } }, 202);
         }
         addMember(state, actor, name);
         if (!await update(db, room, state, "player_joined")) continue;
@@ -395,7 +404,10 @@ export async function POST(req: Request) {
         const [applicant, pending] = entry;
         if (op === "approveJoin") {
           addMember(state, applicant, pending.name);
+          state.members[applicant].approvalId = pending.id;
           event = "player_joined";
+        } else {
+          state.rejected = [...(state.rejected ?? []).slice(-63), { id: pending.id, actor: applicant }];
         }
         delete state.pending[applicant];
       } else if (op === "issueRecovery") {
