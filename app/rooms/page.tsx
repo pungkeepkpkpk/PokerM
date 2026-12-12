@@ -5,6 +5,7 @@ import qrcode from "qrcode-generator";
 import BottomNavigation from "../bottom-navigation";
 import { BlindClock, ReceiptCard, RoomStandings } from "./room-insights";
 import type { Balance, Hand, Receipt } from "../../lib/room-insights";
+import AccountPreview from "./account-preview";
 import ProfileStudio, { PlayerAvatar, type RoomProfile } from "./profile-studio";
 import { profileDefaults } from "../../lib/room-profile.mjs";
 import { usePasskey } from "../../lib/passkey-browser.mjs";
@@ -21,7 +22,7 @@ type Room = {
   id: string; revision: number; title: string; role: "Host" | "Player"; options: Options; invite?: string; seat?: string; members: string[];
   needsOwnerLink: boolean; dealerDue?: number; game: Game | null; actions: { due: number; min: number; max: number; raise: boolean } | null; you: number; street?: string;
   pots: { amount: number; eligible: number[]; refund: number | null }[];
-  history: Hand[]; balances: Balance[];
+  canViewStats: boolean; history: Hand[]; balances: Balance[];
   receipts: { id: string; receipt: Receipt }[];
   clock?: { minutes: number; startedAt?: number; elapsed?: number }; canUndo?: boolean;
   turnToken?: string; entry?: "open" | "approval" | "locked"; pending?: { id: string; name: string }[];
@@ -115,6 +116,7 @@ export default function RoomsPage() {
     } catch {}
   }
   const [copiedRecovery, setCopiedRecovery] = useState(false);
+  const [pendingSound, setPendingSound] = useState<boolean | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -178,6 +180,7 @@ export default function RoomsPage() {
         if (current?.id === route.table) {
           query.set("since", String(current.revision));
           query.set("role", current.role);
+          query.set("stats", String(current.canViewStats));
         }
         const next = await request<Room | { unchanged: true }>("?" + query, undefined, controller.signal);
         if (controller.signal.aborted) return;
@@ -210,11 +213,11 @@ export default function RoomsPage() {
 
   useEffect(() => {
     const controller = new AbortController();
-    request<NonNullable<typeof owner>>("?owned=1", undefined, controller.signal).then(info => {
+    request<NonNullable<typeof owner>>("?owned=1" + (route.mode === "stats" ? "&statsRooms=1" : ""), undefined, controller.signal).then(info => {
       if (!controller.signal.aborted) setOwner(info);
     }).catch(() => {});
     return () => controller.abort();
-  }, [route.table]);
+  }, [route.table, route.mode]);
 
   useEffect(() => { setWager(""); setRaiseOpen(false); setWinners({}); }, [room?.id, room?.game?.hand, room?.game?.turn, room?.street]);
 
@@ -306,7 +309,7 @@ export default function RoomsPage() {
   const showDock = playingPage && Boolean(actions && player);
   const due = playingPage ? actions?.due : activeRoom?.dealerDue;
   const mode = route.mode || "";
-  const accountView = mode === "login" || mode === "cosmetics";
+  const cosmetics = mode === "cosmetics";
   const statistics = mode === "stats";
   const returnPath = route.table ? "/rooms?" + new URLSearchParams({table: route.table, page: route.page}) : "/rooms" + (mode ? "?mode=" + mode : "");
   const signIn = "/signin-with-chatgpt?return_to=" + encodeURIComponent(returnPath);
@@ -333,13 +336,18 @@ export default function RoomsPage() {
     } finally { lock.current = false; setBusy(false); }
   }
 
-  function hostLogin() {
+  function hostLogin(inviteSignup = false) {
     return <div className={styles.buttons}>
-      {supportsPasskey && <><button type="button" className={styles.primary} disabled={busy} onClick={() => void passkey("login")}>เข้าสู่ระบบด้วย Passkey</button>
-        <button type="button" disabled={busy} onClick={() => void passkey("register")}>สร้างบัญชี Host ด้วย Passkey</button></>}
+      {supportsPasskey && (inviteSignup ? <>
+        <button type="button" className={styles.primary} disabled={busy} onClick={() => void passkey("register")}>สร้างบัญชีด้วย Passkey</button>
+        <button type="button" disabled={busy} onClick={() => void passkey("login")}>เข้าสู่ระบบด้วย Passkey</button>
+      </> : <>
+        <button type="button" className={styles.primary} disabled={busy} onClick={() => void passkey("login")}>เข้าสู่ระบบด้วย Passkey</button>
+        <button type="button" disabled={busy} onClick={() => void passkey("register")}>สร้างบัญชีด้วย Passkey</button>
+      </>)}
       {owner?.google && <a className={styles.secondaryLink} href={"/api/rooms/google?mode=" + encodeURIComponent(mode || "login")}>เข้าสู่ระบบด้วย Google</a>}
       {owner?.chatGPT && <a href={signIn} target="_top">เข้าสู่ระบบด้วย ChatGPT</a>}
-      {!supportsPasskey && !owner?.chatGPT && !owner?.google && <p>เปิดหน้านี้ในเบราว์เซอร์ที่รองรับ Passkey เพื่อเข้าสู่ระบบ Host</p>}
+      {!supportsPasskey && !owner?.chatGPT && !owner?.google && <p>เปิดหน้านี้ในเบราว์เซอร์ที่รองรับ Passkey เพื่อเข้าสู่ระบบ</p>}
     </div>;
   }
 
@@ -454,15 +462,41 @@ export default function RoomsPage() {
           </details>
           {owner?.enabled && !owner.signedIn && <details><summary>สมัครบัญชีหรือเข้าสู่ระบบ</summary>{hostLogin()}</details>}
         </section>}
-        {(accountView || statistics) && !owner?.signedIn && <section className={styles.panel}><h2>ล็อกอินหรือสร้างบัญชี</h2>{owner?.enabled ? hostLogin() : <p>กำลังตรวจสถานะบัญชี…</p>}</section>}
+        {mode === "login" && !owner?.signedIn && <section className={styles.panel}>
+          <h2>โปรไฟล์ของคุณ</h2><p>เก็บตัวละคร ธีม และเสียงที่ชอบไว้กับบัญชี PokerM</p>
+          {owner?.enabled ? hostLogin() : <p role="status">กำลังตรวจสถานะบัญชี…</p>}
+        </section>}
       </div>
-      {statistics && <section className={styles.panel}><h2>Universal Game</h2><p>ดูยอดสุทธิและสรุปรายรอบจากหน้าจดยอด</p><a className={styles.secondaryLink} href="/?game=universal">เปิด Universal Game</a></section>}
+      {(cosmetics || statistics) && !owner?.signedIn && <AccountPreview stats={statistics}>
+        {owner?.enabled ? hostLogin(true) : <p role="status">กำลังตรวจสถานะบัญชี…</p>}
+      </AccountPreview>}
+      {statistics && owner?.signedIn && <section className={styles.panel}><h2>Universal Game</h2><p>ดูยอดสุทธิและสรุปรายรอบจากหน้าจดยอด</p><a className={styles.secondaryLink} href="/?game=universal">เปิด Universal Game</a></section>}
       {owner?.signedIn && mode !== "join" && <section className={styles.panel}>
-        <h2>{mode === "cosmetics" ? "สกินและธีม" : mode === "login" ? "วิธีเข้าสู่ระบบ" : statistics ? "สถิติ Poker" : "โต๊ะของฉัน"}</h2>
+        <h2>{mode === "cosmetics" ? "สกินและธีม" : mode === "login" ? "บัญชีและการตั้งค่า" : statistics ? "สถิติ Poker" : "โต๊ะของฉัน"}</h2>
         {mode === "cosmetics" && <ProfileStudio profile={profile} onSave={saveProfile}/>}
-        {mode === "login" && <div className={styles.buttons}>{supportsPasskey && <button type="button" disabled={busy} onClick={() => void passkey("register")}>{owner.hasPasskey ? "เพิ่ม Passkey สำรอง" : "เพิ่ม Passkey"}</button>}
-          <button type="button" disabled={busy} onClick={() => void passkey("signout")}>ออกจากระบบ Host</button></div>}
-        {mode !== "cosmetics" && mode !== "login" && (owner.tables.length ? <div className={styles.buttons}>{owner.tables.map(table => <button type="button" key={table.id} onClick={() => go(table.id, statistics ? "stats" : "table")}>{table.title}</button>)}</div> : <p>ยังไม่มีโต๊ะในบัญชีนี้</p>)}
+        {mode === "login" && <>
+          <div className={styles.profileIdentity} data-table-theme={profile.table}>
+            <PlayerAvatar skin={profile.avatar}/>
+            <div><strong>โปรไฟล์ PokerM</strong><p>การตั้งค่าของคุณพร้อมใช้บนเครื่องที่ลงชื่อเข้าใช้</p></div>
+            <a className={styles.secondaryLink} href="/rooms?mode=cosmetics">แต่งตัวละครและโต๊ะ</a>
+          </div>
+          <section className={styles.profileSetting}>
+            <h3>การเล่น</h3>
+            <label className={styles.soundLabel}><input type="checkbox" checked={pendingSound ?? profile.sound} disabled={busy} onChange={async event => {
+              const sound = event.currentTarget.checked;
+              setPendingSound(sound);
+              setBusy(true);
+              try { await saveProfile({ ...profile, sound }); } finally { setPendingSound(null); setBusy(false); }
+            }} /> เสียงประกอบตอนเล่น</label>
+          </section>
+          <details className={styles.settingsDetails}>
+            <summary>การเข้าสู่ระบบและความปลอดภัย</summary>
+            <div className={styles.buttons}>{supportsPasskey && <button type="button" disabled={busy} onClick={() => void passkey("register")}>{owner.hasPasskey ? "เพิ่ม Passkey สำรอง" : "เพิ่ม Passkey"}</button>}
+              <button type="button" disabled={busy} onClick={() => void passkey("signout")}>ออกจากระบบ</button>
+            </div>
+          </details>
+        </>}
+        {mode !== "cosmetics" && mode !== "login" && (owner.tables.length ? <div className={styles.buttons}>{owner.tables.map(table => <button type="button" key={table.id} onClick={() => go(table.id, statistics ? "stats" : "table")}>{table.title}</button>)}</div> : <p>{statistics ? "สร้างหรือเข้าร่วมโต๊ะเพื่อเริ่มดูสถิติ" : "ยังไม่มีโต๊ะในบัญชีนี้"}</p>)}
       </section>}
     </> : <>
       <section className={`hero ${styles.hero}`}><h1>{activeRoom.title}</h1><p>SB {game?.sb ?? activeRoom.options.sb} / BB {game?.bb ?? activeRoom.options.bb}</p>{activeRoom.clock && <BlindClock key={activeRoom.id} clock={activeRoom.clock} sound={profile.sound} />}</section>
@@ -471,7 +505,9 @@ export default function RoomsPage() {
       </nav>
       {!!activeRoom.pending?.length && route.page !== "stats" && <a className={styles.secondaryLink} href="#join-requests">คำขอเข้าโต๊ะ ({activeRoom.pending.length})</a>}
       {offline && <p className={styles.error} role="status">กำลังเชื่อมต่อโต๊ะใหม่…</p>}
-      {route.page === "stats" ? <>
+      {route.page === "stats" ? !activeRoom.canViewStats ? <AccountPreview stats>
+        {owner?.enabled ? hostLogin(true) : <p role="status">กำลังตรวจสถานะบัญชี…</p>}
+      </AccountPreview> : <>
         <RoomStandings receipts={activeRoom.receipts.map(entry => entry.receipt)} />
         <section className={styles.panel}><h2>ยอดสุทธิสะสม · ชิปจำลอง</h2>
           {activeRoom.balances.length ? <ul className={styles.rows}>{activeRoom.balances.map(row => <li key={row.name}><span>{row.name}</span><strong>{signed(row.cents)} Chips</strong></li>)}</ul> : <p>ยังไม่มียอดสุทธิ</p>}

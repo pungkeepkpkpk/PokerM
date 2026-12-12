@@ -215,3 +215,28 @@
 .joinFields { border:0; margin:0; padding:0; }
 .joinFields[hidden] { display:none; }
 .shell form > [role="status"]:empty { display:none; }
+
+.shell .accountPreview { max-width:740px; margin-inline:auto; padding:clamp(12px,3vw,22px); gap:16px; }
+.accountArt {
+  min-width:0; padding:clamp(14px,4vw,26px); color:#f4f5ff; border-radius:16px;
+  background:radial-gradient(ellipse at 90% 0%,#694ab0,transparent 60%),linear-gradient(140deg,#172444,#25316b);
+}
+.sampleLabel { color:#e0dbff; font-size:.8rem; font-weight:700; }
+.statsSample { display:grid; gap:10px; margin-top:12px; }
+.statsSample strong { display:block; color:#daffc3; font-size:clamp(1.7rem,8vw,2.6rem); line-height:1.2; }
+.statsSample small { font-size:.45em; }
+.sampleBars { height:85px; display:grid; grid-template-columns:repeat(8,1fr); gap:clamp(4px,2vw,12px); align-items:end; }
+.sampleBars span { border-radius:6px 6px 2px 2px; background:linear-gradient(#d1ffb6,#6789e7); }
+.sampleFoot { display:flex; flex-wrap:wrap; justify-content:space-between; gap:6px 14px; color:#eef0ff; font-size:.85rem; }
+.cosmeticsSample { display:flex; flex-wrap:wrap; justify-content:center; gap:10px; margin-block:16px 4px; align-items:center; }
+.cosmeticsSample .playerAvatar { width:clamp(42px,15vw,76px); }
+.sampleChips { flex-basis:100%; display:grid; justify-content:center; }
+.accountPitch { display:grid; gap:10px; }
+.accountPitch h2 { font-size:clamp(1.25rem,4vw,1.7rem); }
+.accountHint { font-size:.9rem; font-weight:750; }
+.accountPitch .buttons > :is(a,button) { min-height:44px; display:inline-flex; align-items:center; }
+.profileIdentity { display:flex; align-items:center; gap:12px; flex-wrap:wrap; padding:14px; border-radius:14px; background:#7884b71a; }
+.profileIdentity .playerAvatar { flex:none; width:48px; }
+.profileIdentity p { font-size:.86rem; }
+.profileSetting { display:grid; gap:8px; padding-block:12px; border-block:1px solid #8299b355; }
+.profileSetting h3 { margin:0; font-size:1rem; }

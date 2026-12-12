@@ -111,7 +111,7 @@ function turnToken(room: Room, state: Snapshot, seat: Member | undefined, action
   return hash(JSON.stringify([room.id, seat.code, state.turnNonce ?? 0, state.game.hand, state.game.street, state.game.turn, actions]));
 }
 
-function projectRoom(room: Room, state: Snapshot, actor: string | undefined, role: Role) {
+function projectRoom(room: Room, state: Snapshot, actor: string | undefined, role: Role, signedIn: boolean) {
   const seat = actor ? state.members[actor] : undefined;
   const { game, actions, you, street, pots, dealerDue } = pokerView(state.game, false, seat?.code);
   return {
@@ -123,9 +123,10 @@ function projectRoom(room: Room, state: Snapshot, actor: string | undefined, rol
     pending: role === "Host" ? Object.values(state.pending ?? {}) : undefined,
     canUndo: role === "Host" && state.game?.phase === "finished" && state.game.payouts?.hand === state.game.hand,
     needsOwnerLink: role === "Host" && room.owner_account === null,
-    history: state.game?.history ?? [],
-    balances: mergePokerBalances(state.balances, pokerBalances(state.game)).filter(row => row.cents !== 0),
-    receipts: state.receipts,
+    canViewStats: signedIn,
+    history: signedIn ? state.game?.history ?? [] : [],
+    balances: signedIn ? mergePokerBalances(state.balances, pokerBalances(state.game)).filter(row => row.cents !== 0) : [],
+    receipts: signedIn ? state.receipts : [],
   };
 }
 
@@ -171,9 +172,11 @@ export async function GET(req: Request) {
     if (params.has("owned")) {
       const google = Boolean(binding.GOOGLE_CLIENT_ID && binding.GOOGLE_CLIENT_SECRET);
       if (!account) return response({ enabled: true, google, chatGPT: binding.ROOMS_ACCOUNT_IDENTITY === "sites", signedIn: false, tables: [] });
+      const token = params.has("statsRooms") ? cookie(req, actorCookie) : undefined;
+      const membershipPath = token ? '$.members."' + hash(token) + '"' : "$.noMembership";
       const list = await db.prepare(
-        "SELECT id, json_extract(snapshot, '$.title') AS title FROM game_rooms WHERE owner_account=? ORDER BY rowid DESC LIMIT 100"
-      ).bind(account).all<{ id: string; title: string }>();
+        "SELECT id, json_extract(snapshot, '$.title') AS title FROM game_rooms WHERE owner_account=? OR (? = 1 AND json_type(snapshot, ?) = 'object') ORDER BY rowid DESC LIMIT 100"
+      ).bind(account, token ? 1 : 0, membershipPath).all<{ id: string; title: string }>();
       const saved = await db.prepare("SELECT settings FROM room_profiles WHERE owner=?").bind(account).first<{settings: string}>();
       return response({ enabled: true, google, chatGPT: !!(await sitesAccountKey()), signedIn: true, hasPasskey: await hasPasskey(db, account), profile: saved ? JSON.parse(saved.settings) : profileDefaults, tables: list.results });
     }
@@ -183,10 +186,10 @@ export async function GET(req: Request) {
     const actor = token ? hash(token) : undefined, state: Snapshot = JSON.parse(room.snapshot);
     const role = audience(room, state, actor, account);
     if (!role) return missing();
-    if (params.get("since") === String(room.revision) && params.get("role") === role) {
+    if (params.get("since") === String(room.revision) && params.get("role") === role && params.get("stats") === String(Boolean(account))) {
       return response({ unchanged: true, revision: room.revision });
     }
-    return response(projectRoom(room, state, actor, role));
+    return response(projectRoom(room, state, actor, role, Boolean(account)));
   } catch {
     await recordError(db, "room_read");
     return bad("โหลดข้อมูลไม่สำเร็จ", 500);
@@ -324,7 +327,7 @@ export async function POST(req: Request) {
         if (!write.meta.changes) return stale();
         room.owner_account = account;
         room.revision++;
-        return response(projectRoom(room, state, actor, "Host"));
+        return response(projectRoom(room, state, actor, "Host", Boolean(account)));
       }
       if (op === "joinStatus") {
         if (!actor || typeof body.id !== "string" || !/^[a-f0-9]{32}$/.test(body.id)) return missing();
@@ -393,7 +396,7 @@ export async function POST(req: Request) {
             delete state.pending;
             room.invite = invite;
             room.revision++;
-            return response(projectRoom(room, state, actor, role));
+            return response(projectRoom(room, state, actor, role, Boolean(account)));
           }
         }
         return stale();
@@ -478,7 +481,7 @@ export async function POST(req: Request) {
         if (op === "act" && typeof body.turnToken === "string") continue;
         return stale();
       }
-      return response({ ...projectRoom(room, state, actor, role), ...(recoveryCode ? { recoveryCode } : {}) });
+      return response({ ...projectRoom(room, state, actor, role, Boolean(account)), ...(recoveryCode ? { recoveryCode } : {}) });
     }
     return stale();
   } catch (error) {

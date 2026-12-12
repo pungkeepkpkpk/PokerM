@@ -227,7 +227,9 @@ try {
   a = await action(hostA, after, "start");
   assert.deepEqual([a.game.sb, a.game.bb], [2, 4]);
   assert.deepEqual(a.game.seats.map(seat => seat.stack + seat.total), [250, 280, 100]);
-  assert.deepEqual(a.balances, after.balances);
+  assert.equal(after.canViewStats, false);
+  assert.deepEqual(after.balances, []);
+  assert.equal(a.canViewStats, true);
   await action(hostA, a, "resetStats", {}, 409);
   a = await action(hostA, a, "cancelHand");
   a = await action(hostA, a, "archive");
@@ -351,7 +353,7 @@ try {
   assert.deepEqual(await status(applicant, finalRequest), { status: "approved", id: gateId });
   assert.equal((await join(applicant, gate, "Guest QA")).id, gateId);
   const seat = await get(applicant, gateId);
-  assert.deepEqual(await applicant(`?table=${gateId}&since=${seat.revision}&role=Player`), { unchanged: true, revision: seat.revision });
+  assert.deepEqual(await applicant(`?table=${gateId}&since=${seat.revision}&role=Player&stats=false`), { unchanged: true, revision: seat.revision });
   await action(applicant, seat, "issueRecovery", { name: "Guest QA" }, 404);
   gate = await action(hostA, gate, "issueRecovery", { name: "Guest QA" });
   const recovery = gate.recoveryCode;
@@ -383,6 +385,20 @@ try {
   gate = await action(hostA, gate, "cancelHand");
   gate = await action(hostA, gate, "start");
   assert.deepEqual([gate.game.sb, gate.game.bb], [2, 3]);
+  const guestProjection = await get(newDevice, gateId);
+  assert.equal(guestProjection.canViewStats, false);
+  assert.deepEqual([guestProjection.history, guestProjection.balances, guestProjection.receipts], [[], [], []]);
+  const memberToken = "c".repeat(64);
+  const rowForStats = await db.prepare("SELECT snapshot FROM game_rooms WHERE id=?").bind(gateId).first();
+  const statsState = JSON.parse(rowForStats.snapshot);
+  const memberHash = Object.keys(statsState.members)[0];
+  statsState.members[createHash("sha256").update(memberToken).digest("hex")] = statsState.members[memberHash];
+  delete statsState.members[memberHash];
+  await db.prepare("UPDATE game_rooms SET snapshot=?,revision=revision+1 WHERE id=?").bind(JSON.stringify(statsState), gateId).run();
+  const signedPlayer = client("__Host-circle-room=" + memberToken, "qa-stats-player");
+  assert.equal((await get(signedPlayer, gateId)).canViewStats, true);
+  assert.ok((await signedPlayer("?owned=1&statsRooms=1")).tables.some(table => table.id === gateId));
+  assert.deepEqual((await client("", "qa-unrelated")("?owned=1&statsRooms=1")).tables, []);
   const adminViewer = await mf.dispatchFetch(origin + "/api/ledger", { method: "POST", headers: {
     origin, "content-type": "application/json", cookie: "__Host-circle-admin=" + testOwnerToken,
   }, body: JSON.stringify({ action: "viewer", key: "b".repeat(64) }) });

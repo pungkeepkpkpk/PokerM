@@ -58,7 +58,7 @@ export default function ProfileStudio({ profile, onSave }: { profile: RoomProfil
             <option value="classic">คลาสสิก</option><option value="contrast">สีตัดชัด</option>
           </select></label>
         </div>
-        <label className={styles.soundLabel}><input name="sound" type="checkbox" checked={draft.sound} onChange={event => set("sound", event.currentTarget.checked)} /> เสียงประกอบตอนเล่น</label>
+
         <button className={styles.primary} disabled={!changed || saving}>{saving ? "กำลังบันทึก…" : "บันทึกการตั้งค่า"}</button>
       </div>
     </div>
