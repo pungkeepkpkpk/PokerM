@@ -29,6 +29,24 @@ type Room = {
 };
 type Page = "table" | "dealer" | "stats";
 type Location = { recover?: boolean; table: string; page: Page; mode?: string; invite?: string };
+type JoinRequest = { table: string; id: string; invite: string; context: string; name: string; status: "pending" | "rejected" | "unavailable" };
+const joinRequestKey = "pokerm-join-request";
+const joinOutcome = {
+  rejected: "Host ปฏิเสธคำขอแล้ว คุณเลือกส่งคำขอใหม่ได้",
+  unavailable: "คำขอนี้ใช้ไม่ได้แล้ว ขอรหัสเชิญล่าสุดจาก Host",
+};
+
+function restoreJoinRequest(route: Location): JoinRequest | null {
+  if (route.table || route.recover || (route.mode && route.mode !== "join")) return null;
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(joinRequestKey) ?? "null") as JoinRequest | null;
+    if (saved && (route.invite ?? "").toLowerCase() === saved.context
+      && /^[a-f0-9]{32}$/.test(saved.table) && /^[a-f0-9]{32}$/.test(saved.id)
+      && ["pending", "rejected", "unavailable"].includes(saved.status)) return saved;
+  } catch {}
+  return null;
+}
+
 const avatars: Record<string, string> = { spade: "♠", heart: "♥", club: "♣", diamond: "♦" };
 const pages: { id: Page; label: string }[] = [{ id: "table", label: "โต๊ะเล่น" }, { id: "dealer", label: "Dealer" }, { id: "stats", label: "สถิติ" }];
 const initial: Location = { table: "", page: "table" };
@@ -87,7 +105,15 @@ export default function RoomsPage() {
   const [guide, setGuide] = useState(false);
   const [loading, setLoading] = useState(true);
   const [offline, setOffline] = useState(false);
-  const [pendingApproval, setPendingApproval] = useState<{ table: string; id: string } | null>(null);
+  const [joinRequest, setJoinRequest] = useState<JoinRequest | null>(null);
+  const pendingApproval = joinRequest?.status === "pending" ? joinRequest : null;
+  function saveJoinRequest(next: JoinRequest | null) {
+    setJoinRequest(next);
+    try {
+      if (next) sessionStorage.setItem(joinRequestKey, JSON.stringify(next));
+      else sessionStorage.removeItem(joinRequestKey);
+    } catch {}
+  }
   const [copiedRecovery, setCopiedRecovery] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -105,13 +131,17 @@ export default function RoomsPage() {
   const createId = useRef("");
 
   useEffect(() => {
-    const read = () => setRoute(readLocation());
+    const read = () => {
+      const next = readLocation();
+      setRoute(next);
+      setJoinRequest(restoreJoinRequest(next));
+    };
     const current = readLocation();
-    setRoute(current);
+    read();
     try {
       const theme = localStorage.getItem("pokerm-room-theme");
       setDark(theme ? theme === "dark" : matchMedia("(prefers-color-scheme: dark)").matches);
-      setGuide(!localStorage.getItem("pokerm-room-guide"));
+      setGuide(!current.mode && !current.table && !localStorage.getItem("pokerm-room-guide"));
     } catch {}
     setLoading(Boolean(current.table));
     if (new URLSearchParams(location.search).has("authError")) setError("เข้าสู่ระบบด้วย Google ไม่สำเร็จ กรุณาลองอีกครั้ง");
@@ -125,7 +155,7 @@ export default function RoomsPage() {
     history.pushState(null, "", url);
     setNotice("");
     setError("");
-    setPendingApproval(null);
+    setJoinRequest(null);
     setRecovery(null);
     setRoute({ table, page });
   }
@@ -202,28 +232,32 @@ export default function RoomsPage() {
       if (action.op === "joinStatus") {
         const data = await request<{ status: string; id?: string }>("", action);
         if (data.status === "approved" && data.id) {
+          saveJoinRequest(null);
           sessionStorage.removeItem("circle-invite");
           go(data.id);
         } else if (data.status === "pending") {
           setNotice("คำขอยังรอ Host อนุมัติ");
         } else {
-          setPendingApproval(null);
-          setError(data.status === "rejected"
-            ? "Host ปฏิเสธคำขอแล้ว หากต้องการลองอีกครั้ง ให้เลือกส่งคำขอใหม่"
-            : "คำขอนี้ใช้ไม่ได้แล้ว คำเชิญอาจเปลี่ยนหรือ Host ปิดรับผู้เล่น ขอรหัสล่าสุดจาก Host");
+          if (pendingApproval) saveJoinRequest({
+            ...pendingApproval,
+            status: data.status === "rejected" ? "rejected" : "unavailable",
+          });
         }
       } else if (action.op === "create" || action.op === "join" || action.op === "recoverMember") {
         if (action.op !== "create") await request("", { op: "session" });
         if (action.op === "create" && !createId.current) createId.current = crypto.randomUUID();
         const data = await request<{ id?: string; pending?: { table: string; id: string } }>("", { ...action, requestId: createId.current });
         if (data.pending) {
-          setPendingApproval(data.pending);
-          setNotice("ส่งคำขอแล้ว เมื่อ Host อนุมัติ ให้กดตรวจสถานะเพื่อเข้าโต๊ะ");
+          saveJoinRequest({ ...data.pending, status: "pending",
+            invite: String(action.invite).toLowerCase(), context: (route.invite ?? "").toLowerCase(), name: String(action.name) });
           return;
         }
         if (!data.id) throw new Error("เข้าโต๊ะไม่สำเร็จ");
         createId.current = "";
-        if (action.op === "join") sessionStorage.removeItem("circle-invite");
+        if (action.op === "join" || action.op === "recoverMember") {
+          saveJoinRequest(null);
+          sessionStorage.removeItem("circle-invite");
+        }
         go(data.id);
       } else if (room) {
         const data = await request<Room>("", { ...action, table: room.id, revision: room.revision });
@@ -337,14 +371,15 @@ export default function RoomsPage() {
   function join(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (pendingApproval) {
-      void submit({ op: "joinStatus", ...pendingApproval });
+      void submit({ op: "joinStatus", table: pendingApproval.table, id: pendingApproval.id });
       return;
     }
     const data = new FormData(event.currentTarget);
+    if (!lock.current) saveJoinRequest(null);
     void submit({ op: "join", invite: String(data.get("invite")).trim().toLowerCase(), name: data.get("name") });
   }
 
-  return <main className={`${styles.shell} poker-theme poker-workspace ${route.table ? "" : "dashboard-safe"}`} data-dark={dark || undefined} data-your-turn={yourTurn || undefined} data-table-theme={profile.table} data-chip-theme={profile.chips} lang="th">
+  return <main className={`${styles.shell} poker-theme poker-workspace ${route.table || mode === "join" ? "" : "dashboard-safe"}`} data-dark={dark || undefined} data-your-turn={yourTurn || undefined} data-table-theme={profile.table} data-chip-theme={profile.chips} lang="th">
     <div className={styles.roomContent}>
     <header className={styles.header}>
       <a className={styles.brand} href="/">♠ PokerM</a>
@@ -356,7 +391,7 @@ export default function RoomsPage() {
         }}>{dark ? "☀" : "☾"}</button>
         {activeRoom && <span className={styles.role}>{activeRoom.role}</span>}
         <a className={styles.secondaryLink} href="/games">เลือกเกม</a>
-        <a className={styles.secondaryLink} href="/rooms?mode=login">{owner?.signedIn ? (avatars[profile.avatar] ?? "♠") + " บัญชี" : "ล็อกอิน"}</a>
+        {mode !== "join" && <a className={styles.secondaryLink} href="/rooms?mode=login">{owner?.signedIn ? (avatars[profile.avatar] ?? "♠") + " บัญชี" : "ล็อกอิน"}</a>}
       </div>
     </header>
     <p className={styles.simulation}>ใช้ชิปจำลองเท่านั้น • ไม่มีเงินจริงในระบบ</p>
@@ -372,8 +407,8 @@ export default function RoomsPage() {
     </section>}
     {confirmation && <ConfirmAction title={confirmation.title} description={confirmation.description} label="ยืนยัน" danger={confirmation.action.op !== "act"}
       onCancel={() => setConfirmation(null)} onConfirm={() => { setConfirmation(null); void submit(confirmation.action, confirmation.action.op === "act" && confirmation.action.turnToken ? undefined : confirmation.revision); }} />}
-    {!showDock && error && <p className={styles.feedback} data-kind="error" role="alert">⚠ {error}</p>}
-    {!showDock && <div role="status">{notice ? <p className={styles.feedback} data-kind={pendingApproval ? "waiting" : "success"}>{notice}</p> : busy ? <p className={styles.feedback} data-kind="waiting">กำลังส่งคำสั่ง…</p> : null}</div>}
+    {!showDock && mode !== "join" && error && <p className={styles.feedback} data-kind="error" role="alert">⚠ {error}</p>}
+    {!showDock && mode !== "join" && <div role="status">{notice ? <p className={styles.feedback} data-kind={pendingApproval ? "waiting" : "success"}>{notice}</p> : busy ? <p className={styles.feedback} data-kind="waiting">กำลังส่งคำสั่ง…</p> : null}</div>}
     {loading && !activeRoom ? <section className={`${styles.panel} ${styles.skeleton}`} role="status" aria-label="กำลังโหลดโต๊ะ"><span /><span /><span /></section> : route.table && !activeRoom ? <section className={styles.panel}>
       <h1>เข้าโต๊ะไม่ได้</h1><p>ตรวจลิงก์กับ Host หากเคยมีที่นั่งแล้ว ให้ขอรหัสกู้จาก Host เพื่อเข้าที่นั่งเดิม</p>
       <a className={styles.secondaryLink} href="/rooms?mode=join&recover=1">กู้ที่นั่งเดิม</a>
@@ -397,11 +432,16 @@ export default function RoomsPage() {
             <button className={styles.primary} disabled={busy}>{busy ? "กำลังสร้างโต๊ะ…" : "สร้างโต๊ะ"}</button>
           </form> : owner?.enabled ? hostLogin() : <p role="status">กำลังตรวจสถานะบัญชี…</p>}
         </section>}
-        {(!mode || mode === "join") && <section className={styles.panel}><h2>{owner?.signedIn ? "เข้าด้วยบัญชี" : "เข้าด้วย Guest"}</h2>
+        {(!mode || mode === "join") && <section className={styles.panel}><h2>{pendingApproval ? "รอ Host อนุมัติ" : owner?.signedIn ? "เข้าด้วยบัญชี" : "เข้าด้วย Guest"}</h2>
           <form onSubmit={join}>
-            <div className={styles.joinFields} hidden={Boolean(pendingApproval)}><label>รหัสเชิญ<input key={route.invite || "manual"} name="invite" defaultValue={route.invite || ""} autoCapitalize="characters" spellCheck={false} autoComplete="off" required maxLength={32} placeholder="เช่น A1B2C3" /></label>
-            <label>ชื่อที่ใช้เล่น<input name="name" maxLength={30} required /></label></div>
-            <button className={styles.primary} disabled={busy}>{busy ? "กำลังตรวจสิทธิ์…" : pendingApproval ? "ตรวจสถานะคำขอ" : error?.startsWith("Host ปฏิเสธ") ? "ส่งคำขอใหม่" : owner?.signedIn ? "เข้าร่วมโต๊ะ" : "เข้าร่วมแบบ Guest"}</button>
+            {mode === "join" && error && <p className={styles.feedback} data-kind="error" role="alert">{error}</p>}
+            <div role="status">
+              {pendingApproval ? <p className={styles.feedback} data-kind="waiting">{pendingApproval.name} · {notice || "ส่งคำขอแล้ว กดตรวจสถานะเมื่อ Host อนุมัติ"}</p>
+                : joinRequest && joinRequest.status !== "pending" ? <p className={styles.feedback} data-kind="error">{joinOutcome[joinRequest.status]}</p> : null}
+            </div>
+            <fieldset className={styles.joinFields} hidden={Boolean(pendingApproval)} disabled={Boolean(pendingApproval)}><label>รหัสเชิญ<input key={joinRequest?.invite || route.invite || "manual"} name="invite" defaultValue={joinRequest?.invite || route.invite || ""} autoCapitalize="characters" spellCheck={false} autoComplete="off" required maxLength={32} placeholder="เช่น A1B2C3" /></label>
+            <label>ชื่อที่ใช้เล่น<input key={joinRequest?.name || "guest"} name="name" defaultValue={joinRequest?.name || ""} maxLength={30} required /></label></fieldset>
+            <button className={styles.primary} disabled={busy}>{busy ? "กำลังตรวจสิทธิ์…" : pendingApproval ? "ตรวจสถานะคำขอ" : joinRequest?.status === "rejected" ? "ส่งคำขอใหม่" : owner?.signedIn ? "เข้าร่วมโต๊ะ" : "เข้าร่วมแบบ Guest"}</button>
           </form>
           <details open={route.recover || undefined}><summary>กู้ที่นั่งเดิม</summary>
             <form onSubmit={event => {
@@ -429,6 +469,7 @@ export default function RoomsPage() {
       <nav className={styles.nav} aria-label="หน้า Poker">
         {pages.map(page => <button key={page.id} type="button" aria-current={route.page === page.id ? "page" : undefined} disabled={busy} onClick={() => go(activeRoom.id, page.id)}>{page.label}</button>)}
       </nav>
+      {!!activeRoom.pending?.length && route.page !== "stats" && <a className={styles.secondaryLink} href="#join-requests">คำขอเข้าโต๊ะ ({activeRoom.pending.length})</a>}
       {offline && <p className={styles.error} role="status">กำลังเชื่อมต่อโต๊ะใหม่…</p>}
       {route.page === "stats" ? <>
         <RoomStandings receipts={activeRoom.receipts.map(entry => entry.receipt)} />
@@ -510,7 +551,7 @@ export default function RoomsPage() {
             <option value="open">เปิดด้วยรหัส</option><option value="approval">รอ Host อนุมัติ</option><option value="locked">ล็อกโต๊ะ</option>
           </select></label>
           <button type="button" disabled={unavailable} onClick={() => confirm("เปลี่ยนรหัสเชิญ?", "รหัสและ QR เดิมจะใช้ไม่ได้ โต๊ะจะใช้รหัสใหม่", { op: "rotateInvite" })}>เปลี่ยนรหัสเชิญ</button></div>
-          {activeRoom.pending?.map(item => <div className={styles.requestRow} key={item.id}>
+          {activeRoom.pending?.map((item, index) => <div id={index === 0 ? "join-requests" : undefined} tabIndex={index === 0 ? -1 : undefined} className={styles.requestRow} key={item.id}>
             <span><strong>{item.name}</strong><small>รออนุมัติเข้าโต๊ะ</small></span><div className={styles.buttons}>
             <button type="button" disabled={unavailable} onClick={() => void submit({ op: "approveJoin", id: item.id })}>อนุมัติ</button>
             <button type="button" disabled={unavailable} onClick={() => void submit({ op: "rejectJoin", id: item.id })}>ปฏิเสธ</button></div>
@@ -539,7 +580,7 @@ export default function RoomsPage() {
               <button type="button" onClick={async () => {
                 try { await navigator.clipboard.writeText(activeRoom.invite ?? ""); setNotice("คัดลอกรหัสห้องแล้ว"); }
                 catch { setError("คัดลอกไม่ได้ ใช้รหัสห้องด้านบน"); }
-              }}>คัดลอกรหัส</button>
+              }}>คัดลอกรหัสเชิญ</button>
               {!activeRoom.seat && <details><summary>เข้าที่นั่งด้วย</summary><form onSubmit={event => {
                 event.preventDefault(); void submit({ op: "join", invite: activeRoom.invite, name: new FormData(event.currentTarget).get("name") });
               }}><label>ชื่อที่ใช้เล่น<input name="name" maxLength={30} required /></label><button disabled={unavailable}>เข้าที่นั่ง</button></form></details>}
@@ -580,7 +621,7 @@ export default function RoomsPage() {
                 <button type="button" onClick={async () => {
                   try { await navigator.clipboard.writeText(recovery.code); setCopiedRecovery(true); }
                   catch { setError("เลือกข้อความในช่องรหัสกู้ที่นั่งเพื่อคัดลอก"); }
-                }}>{copiedRecovery ? "คัดลอกแล้ว" : "คัดลอกรหัส"}</button>
+                }}>{copiedRecovery ? "คัดลอกรหัสกู้แล้ว" : "คัดลอกรหัสกู้ที่นั่ง"}</button>
                 <button type="button" onClick={() => setRecovery(null)}>ซ่อนรหัส</button>
               </div>
             </div>}
@@ -593,7 +634,7 @@ export default function RoomsPage() {
       </>}
     </>}
     </div>
-    {!route.table && <BottomNavigation active={statistics ? "statistics" : mode === "cosmetics" ? "cosmetics" : mode === "login" ? "profile" : "home"}/>}
+    {!route.table && mode !== "join" && <BottomNavigation active={statistics ? "statistics" : mode === "cosmetics" ? "cosmetics" : mode === "login" ? "profile" : "home"}/>}
         {playingPage && actions && player && <section className={`panel poker-controls poker-player-controls poker-dock ${styles.panel}`} aria-label="ปุ่มเล่น">
           <div className="poker-control-heading"><strong>ถึงตาคุณ</strong><span>{player.name} · {player.stack} Chips</span></div>
           {error && <p className={styles.feedback} data-kind="error" role="alert">⚠ {error}</p>}

@@ -211,3 +211,7 @@
 .shell :global(.poker-dock) .feedback { margin-bottom:0 !important; }
 
 .joinFields:not([hidden]) { display:grid; gap:10px; }
+
+.joinFields { border:0; margin:0; padding:0; }
+.joinFields[hidden] { display:none; }
+.shell form > [role="status"]:empty { display:none; }
