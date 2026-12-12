@@ -517,7 +517,7 @@ export default function LedgerPage() {
     <header className="topbar">
       <div className="top-inner">
         <button className="brand" onClick={()=>navigateTab(state?.mode==="admin"?"round":"stats")}>
-          <span className="brand-icon" aria-hidden="true">♠</span><span>ยอดเงินในวง</span>
+          <span className="brand-icon" aria-hidden="true">♠</span><span>PokerM</span>
         </button>
         {home&&!seatInvite&&!pokerEntry&&<a className="outline sign ledger-login" href="/rooms?mode=login"><LogIn aria-hidden="true"/><span>ล็อกอิน</span></a>}
         {!home&&state?.mode==="admin" ? <button className="outline sign" onClick={()=>void perform({action:"logout"})} disabled={busy||saving}><LogOut aria-hidden="true"/><span>ออกจากระบบ</span></button>
@@ -534,13 +534,18 @@ export default function LedgerPage() {
       {!state&&<p className="muted loading">{error?"โหลดเว็บไม่ได้":"กำลังโหลด…"}</p>}
       {state&&home&&<section className={`welcome ${!universalEntry&&!seatInvite&&!pokerEntry&&!setupActive&&!loginOpen?"dashboard-welcome":""}`}>
         <div className="welcome-cover">
-          <div className="table-mark" aria-hidden="true">♠</div>
-          <h1>ยอดเงินในวง</h1>
-          <p>จัดวงไพ่จริง ให้ทุกคนเข้าห้องจากมือถือ ใช้ชิปจำลองเดินมือ และดูสรุปยอดหลังเล่น</p>
+          <div className="pokerm-hero-art" aria-hidden="true">
+            <div className="pokerm-card pokerm-card-back"><span>Q</span><b>♥</b></div>
+            <div className="pokerm-card pokerm-card-front"><span>A</span><b>♠</b></div>
+            <div className="pokerm-chip pokerm-chip-violet"><span>25</span></div>
+            <div className="pokerm-chip pokerm-chip-lime"><span>100</span></div>
+          </div>
+          <h1>PokerM</h1>
+          <p>เปิดโต๊ะ ชวนเพื่อน แล้วเล่นด้วยชิปจำลอง</p>
         </div>
         <div className="welcome-form">
           {!setupActive&&!loginOpen&&!seatInvite&&!pokerEntry&&!universalEntry&&<>
-            <h2>เริ่มใช้งาน</h2>
+            <h2>จะเล่นอะไรดี?</h2>
             <div className="role-options ledger-entry">
               <a className="role-option ledger-primary" href="/rooms?mode=create"><Plus aria-hidden="true"/><span><strong>สร้างห้อง</strong><small>ตั้งโต๊ะและเชิญเพื่อนด้วย QR</small></span></a>
               <a className="role-option" href="/rooms?mode=join"><Spade aria-hidden="true"/><span><strong>เข้าร่วมห้อง</strong><small>ใช้รหัสห้อง 6 ตัว เข้าด้วยบัญชีหรือ Guest</small></span></a>

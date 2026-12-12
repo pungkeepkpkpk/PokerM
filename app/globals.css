@@ -873,3 +873,79 @@ a.role-option {
 .dashboard-nav svg { width:19px; height:19px; }
 .game-catalog-heading { background:linear-gradient(145deg,#184b4e,#237a80 80%,#72603b); }
 @media(max-width:380px) { .dashboard-welcome .ledger-entry { grid-template-columns:1fr; } }
+
+/* PokerM keeps the table controls in their own layout and shares these surfaces in the lobby. */
+body { background:#edf0fa; }
+.topbar { background:#f8f9ff; border-color:#dce1f2; }
+.topbar .brand { color:#17213c; font-weight:850; letter-spacing:-.045em; }
+.topbar .brand-icon { background:#18244a; color:#dfff98; border-radius:12px; }
+.topbar .ledger-login { background:#fff; border-color:#dfe4f3; color:#283353; }
+.dashboard-welcome {
+  border:1px solid #e0e5f4; grid-template-columns:minmax(0,1.08fr) minmax(0,1fr);
+  background:#fff; box-shadow:0 22px 56px #18295320;
+}
+.dashboard-welcome .welcome-cover, .game-catalog-heading {
+  isolation:isolate; position:relative; overflow:hidden; min-height:340px;
+  display:flex; flex-direction:column; justify-content:flex-end;
+  background:
+    radial-gradient(at 93% 8%,#7449da 0%,transparent 51%),
+    radial-gradient(at 23% 100%,#1b5391 0%,transparent 55%),
+    linear-gradient(145deg,#141b3f,#1c234d 66%,#1b2f67);
+}
+.dashboard-welcome .welcome-cover::before, .game-catalog-heading::before {
+  position:absolute; z-index:-1; inset:0; content:"";
+  background:repeating-linear-gradient(139deg,transparent 0 26px,#eaf0ff10 27px 28px);
+  mask-image:linear-gradient(to bottom,#000,transparent 90%);
+}
+.dashboard-welcome h1 { font-size:clamp(3.2rem,8vw,6.4rem); line-height:.99; letter-spacing:-.085em; color:#fff; }
+.dashboard-welcome .welcome-cover p { margin-top:10px; color:#dbe5ff; }
+.pokerm-hero-art { position:relative; height:145px; margin:0 0 24px; width:min(100%,252px); }
+.pokerm-card {
+  display:grid; align-content:space-between; width:77px; height:106px; padding:8px 11px;
+  position:absolute; top:14px; border-radius:13px; border:1px solid #fff9;
+  box-shadow:0 14px 22px #090d2b58; font-weight:850;
+}
+.pokerm-card b { display:block; text-align:center; font-size:2.5rem; line-height:1; }
+.pokerm-card-back { left:19px; transform:rotate(-20deg); background:#e7deff; color:#9153a6; }
+.pokerm-card-front { left:77px; top:8px; transform:rotate(11deg); background:#f7fbf0; color:#202c50; }
+.pokerm-chip {
+  --chip:#d9f793; --rim:#7b9d57; display:grid; place-items:center; position:absolute; width:64px;height:52px;
+  border-radius:50%; border-bottom:6px solid var(--rim); transform:rotate(-12deg);
+  background:repeating-conic-gradient(var(--chip) 0 41deg,#fff3ce 41deg 58deg);
+  box-shadow:0 7px 11px #09152b66; color:#14223c; font-weight:850;
+}
+.pokerm-chip span { display:grid; place-items:center; width:69%; height:75%; border-radius:50%; border:1px solid var(--rim); background:var(--chip); font-size:.83rem; }
+.pokerm-chip-violet { --chip:#baafff; --rim:#64499e; left:155px; top:90px; transform:rotate(14deg); }
+.pokerm-chip-lime { left:174px; top:69px; }
+.dashboard-welcome .welcome-form { padding:clamp(18px,4vw,44px); }
+.dashboard-welcome .welcome-form h2 { color:#1c2746; letter-spacing:-.025em; font-size:clamp(1.35rem,3vw,1.7rem); }
+.dashboard-welcome .ledger-entry .role-option {
+  min-height:80px; background:#f0f2fd; border-color:#e1e6fa; color:#253352; align-items:center;
+  transition:background-color .16s ease,box-shadow .16s ease;
+}
+.dashboard-welcome .ledger-entry .role-option:hover { background:#e9edfc; box-shadow:0 4px 15px #18295316; }
+.dashboard-welcome .ledger-entry .ledger-primary { background:#1e2b54; border-color:#1e2b54; color:#fff; }
+.dashboard-welcome .ledger-entry .ledger-primary:hover { background:#293963; }
+.dashboard-welcome .ledger-entry .ledger-primary svg { color:#dfff98; }
+.dashboard-welcome .ledger-entry .role-option:nth-child(2) svg { color:#6952b5; }
+.dashboard-welcome .ledger-entry .role-option:nth-child(3) { background:#f3f7ed; border-color:#e0e9d5; }
+.dashboard-welcome .ledger-entry .role-option:nth-child(3) svg { color:#496745; }
+.dashboard-nav { background:#fbfbffee; border-color:#fff; box-shadow:0 10px 33px #25345732; }
+.dashboard-nav a { color:#405075; }
+.dashboard-nav a[aria-current] { background:#e4e8ff; color:#2b3b78; }
+.dashboard-nav a:hover { background:#ecefff; }
+.game-catalog-heading { min-height:128px; }
+.game-catalog-card { box-shadow:0 9px 23px #2634700d; border-color:#dfe5f5; }
+.game-catalog-card:hover { background:#edf0ff; border-color:#9da9d5; }
+.game-catalog-icon { background:#242c57; color:#e2fa9d; }
+.game-catalog-card[data-game="poker"] .game-catalog-icon { background:#563b92; color:#f5eaff; }
+@media(max-width:690px) {
+  .dashboard-welcome { grid-template-columns:1fr; }
+  .dashboard-welcome .welcome-cover { min-height:224px; }
+  .pokerm-hero-art { height:113px; margin-bottom:12px; transform:scale(.77); transform-origin:top left; }
+}
+@media(max-width:380px) {
+  .dashboard-welcome .ledger-entry { grid-template-columns:1fr; }
+  .dashboard-welcome .ledger-entry .role-option { min-height:63px; }
+}
+@media(prefers-reduced-motion:reduce) { .dashboard-welcome .role-option { transition:none; } }

@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import BottomNavigation from "../bottom-navigation";
 import { ArrowLeft, LayoutGrid, Spade } from "lucide-react";
 
-export const metadata: Metadata = { title: "เลือกเกม | ยอดเงินในวง" };
+export const metadata: Metadata = { title: "เลือกเกม | PokerM" };
 
 const games = [
   {
@@ -26,7 +26,7 @@ export default function GamesPage() {
     <header className="topbar">
       <div className="top-inner">
         <a className="brand game-brand" href="/">
-          <span className="brand-icon" aria-hidden="true">♠</span><span>ยอดเงินในวง</span>
+          <span className="brand-icon" aria-hidden="true">♠</span><span>PokerM</span>
         </a>
         <a className="outline sign ledger-login" href="/rooms?mode=login">ล็อกอิน</a>
       </div>

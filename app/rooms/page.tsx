@@ -280,7 +280,7 @@ export default function RoomsPage() {
   return <main className={`${styles.shell} poker-theme poker-workspace ${route.table ? "" : "dashboard-safe"}`} data-your-turn={yourTurn || undefined} data-table-theme={profile.table} data-chip-theme={profile.chips} lang="th">
     <div className={styles.roomContent}>
     <header className={styles.header}>
-      <a className={styles.brand} href="/">♠ ยอดเงินในวง</a>
+      <a className={styles.brand} href="/">♠ PokerM</a>
       <div className={styles.buttons}>
         {activeRoom && <span className={styles.role}>{activeRoom.role}</span>}
         <a className={styles.secondaryLink} href="/games">เลือกเกม</a>
@@ -296,7 +296,7 @@ export default function RoomsPage() {
       {owner?.enabled && !owner.signedIn && hostLogin()}
       <button type="button" onClick={() => go()}>กลับหน้าเข้าโต๊ะ</button>
     </section> : !activeRoom ? <>
-      <section className={`hero ${styles.hero}`}><h1>{mode === "create" ? "สร้างห้อง" : mode === "join" ? "เข้าร่วมห้อง" : mode === "cosmetics" ? "Cosmetics" : statistics ? "สถิติ" : mode === "login" ? "บัญชี Poker" : "ห้อง Poker"}</h1>
+      <section className={`hero ${styles.hero}`}><h1>{mode === "create" ? "สร้างห้อง" : mode === "join" ? "เข้าร่วมห้อง" : mode === "cosmetics" ? "Cosmetics" : statistics ? "สถิติ" : mode === "login" ? "บัญชี PokerM" : "ห้อง Poker"}</h1>
         <p>{mode === "create" ? "ตั้งค่าชิปเริ่มต้นและ Blind ก่อนส่ง QR ให้ผู้เล่น" : mode === "join" ? "ใช้รหัสจาก Host แล้วเลือกชื่อที่ใช้บนโต๊ะ" : mode === "cosmetics" ? "ปรับสกิน ธีมโต๊ะ และธีมชิป" : statistics ? "ดูสถิติและประวัติของแต่ละเกม" : mode === "login" ? "จัดการบัญชีและวิธีเข้าสู่ระบบ" : "สร้างโต๊ะหรือเข้าร่วมด้วยชิปจำลอง"}</p>
       </section>
       <div className={styles.grid}>

@@ -136,3 +136,11 @@
   .studioGrid { grid-template-columns:1fr; }
   .previewFelt { width:min(100%,220px); margin:auto; min-height:124px; }
 }
+
+.shell .hero {
+  background:radial-gradient(ellipse at 94% 8%,#6d54c8,transparent 56%),linear-gradient(135deg,#19234c,#28477e);
+  border-radius:18px; color:#fff;
+}
+.shell .hero p { color:#e1e7ff; }
+.shell .panel { border-color:#dce2f2; box-shadow:0 7px 20px #172e5510; }
+.shell .studioPreview { background:#eef0fc; border-color:#e0e4f5; }
