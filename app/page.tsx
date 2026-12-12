@@ -210,6 +210,8 @@ export default function LedgerPage() {
   const [seatInvite,setSeatInvite]=useState("");
   const [scanEntry,setScanEntry]=useState(false);
   const [pokerEntry,setPokerEntry]=useState(false);
+  const [universalEntry,setUniversalEntry]=useState(false);
+  useEffect(()=>{setUniversalEntry(new URLSearchParams(window.location.search).get("game")==="universal");},[]);
   const [pokerPageEntry,setPokerPageEntry]=useState<PokerTab|null>(null);
   const [recoveryEntry,setRecoveryEntry]=useState("");
   const [archiveId,setArchiveId]=useState<number>();
@@ -536,14 +538,16 @@ export default function LedgerPage() {
           <p>จัดวงไพ่จริง ให้ทุกคนเข้าห้องจากมือถือ ใช้ชิปจำลองเดินมือ และดูสรุปยอดหลังเล่น</p>
         </div>
         <div className="welcome-form">
-          {!setupActive&&!loginOpen&&!seatInvite&&!pokerEntry&&<>
+          {!setupActive&&!loginOpen&&!seatInvite&&!pokerEntry&&!universalEntry&&<>
             <h2>เริ่มใช้งาน</h2>
             <div className="role-options ledger-entry">
               <a className="role-option ledger-primary" href="/rooms?mode=create"><Plus aria-hidden="true"/><span><strong>สร้างห้อง</strong><small>ตั้งโต๊ะและเชิญเพื่อนด้วย QR</small></span></a>
               <a className="role-option" href="/rooms?mode=join"><Spade aria-hidden="true"/><span><strong>เข้าร่วมห้อง</strong><small>ใช้รหัสห้อง 6 ตัว เข้าด้วยบัญชีหรือ Guest</small></span></a>
+              <a className="role-option" href="/games"><LayoutGrid aria-hidden="true"/><span><strong>เลือกเกม</strong><small>Universal Game และ Poker</small></span></a>
             </div>
           </>}
-          <details className="ledger-legacy" open={setupActive||loginOpen||Boolean(seatInvite||pokerEntry)}><summary>เปิดโหมดจดยอดและดูสดเดิม</summary>
+          {universalEntry&&!seatInvite&&!pokerEntry&&<a className="game-back" href="/games"><LayoutGrid aria-hidden="true"/> เลือกเกมอื่น</a>}
+          <details className="ledger-legacy" open={universalEntry||setupActive||loginOpen||Boolean(seatInvite||pokerEntry)}><summary>{universalEntry?"Universal Game":"เปิดโหมดจดยอดและดูสดเดิม"}</summary>
           <h2>{setupActive?"สร้างบัญชีแอดมิน":loginOpen?"เข้าสู่ระบบแอดมิน":"เลือกวิธีเข้าใช้งาน"}</h2>
           {setupActive||loginOpen ? <>
             <form onSubmit={submitAccount} className="account-form">
@@ -568,6 +572,7 @@ export default function LedgerPage() {
         <nav className="game-pages" aria-label={pokerSelected?"Poker pages":"เมนู Universal Game"}>
           {gamePages.map(({id,label,Icon})=><button key={id} aria-current={tab===id?"page":undefined} disabled={busy||saving} onClick={()=>navigateTab(id)}><Icon aria-hidden="true"/>{label}</button>)}
         </nav>
+        <a className="game-back game-switch" href="/games"><LayoutGrid aria-hidden="true"/> เลือกเกมอื่น</a>
       </div>}
       {!home&&(tab==="poker"||tab==="dealer"||(isHost&&tab==="pokerSettings"))&&<Poker roomLink={link} invite={seatInvite} recovery={recoveryEntry} autoJoin={scanEntry} dismissInvite={dismissSeatInvite} settings={tab==="pokerSettings"} dealer={tab==="dealer"} onArchive={id=>{setArchiveId(id);navigateTab("pokerStats");}} onTable={()=>navigateTab("poker")} onSettings={()=>navigateTab("pokerSettings")}/>}
       {!home&&state?.stats&&(tab==="stats"||tab==="pokerStats")&&<Statistics key={tab} stats={state.stats} isHost={isHost} onPokerCleared={()=>setArchiveReload(n=>n+1)} game={tab==="pokerStats"?"poker":"universal"}/>}

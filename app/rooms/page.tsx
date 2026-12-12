@@ -280,6 +280,7 @@ export default function RoomsPage() {
       <a className={styles.brand} href="/">♠ ยอดเงินในวง</a>
       <div className={styles.buttons}>
         {activeRoom && <span className={styles.role}>{activeRoom.role}</span>}
+        <a className={styles.secondaryLink} href="/games">เลือกเกม</a>
         <a className={styles.secondaryLink} href="/rooms?mode=login">{owner?.signedIn ? (avatars[profile.avatar] ?? "♠") + " บัญชี" : "ล็อกอิน"}</a>
       </div>
     </header>

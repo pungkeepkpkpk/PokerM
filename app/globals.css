@@ -831,3 +831,19 @@ a.role-option {
 .ledger-entry .ledger-primary small, .ledger-entry .ledger-primary svg { color: #e8f6ee; }
 .ledger-legacy { margin-top: 18px; }
 .ledger-legacy h2 { margin-top: 12px; }
+
+.game-brand { text-decoration:none; }
+.game-catalog { max-width:900px; }
+.game-catalog-heading { border-radius:20px; min-height:125px; padding:clamp(18px,5vw,38px); margin:10px 0 14px; }
+.game-catalog-heading h1 { color:#fff; }
+.game-back { display:inline-flex; gap:7px; align-items:center; min-height:44px; font-weight:700; color:var(--green); text-decoration:none; }
+.game-back:hover { text-decoration:underline; }
+.game-switch { padding-inline:12px; }
+.game-catalog-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr)); gap:12px; }
+.game-catalog-card { display:flex; gap:13px; align-items:center; min-height:100%; padding:16px; color:var(--ink); text-decoration:none; border:1px solid var(--line); border-radius:15px; background:var(--surface); }
+.game-catalog-card:hover { border-color:var(--green); background:var(--green-wash); }
+.game-catalog-card:focus-visible { outline:2px solid var(--green); outline-offset:3px; }
+.game-catalog-card strong,.game-catalog-card small { display:block; }
+.game-catalog-card small { color:var(--muted); line-height:1.5; margin-top:3px; }
+.game-catalog-icon { display:grid; place-items:center; flex:none; width:42px; height:42px; border-radius:11px; background:var(--deep); color:var(--lime); }
+.game-catalog-card[data-game="poker"] .game-catalog-icon { background:#193e69; color:#eaf2fd; }
