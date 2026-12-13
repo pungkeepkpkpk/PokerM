@@ -240,3 +240,8 @@
 .profileIdentity p { font-size:.86rem; }
 .profileSetting { display:grid; gap:8px; padding-block:12px; border-block:1px solid #8299b355; }
 .profileSetting h3 { margin:0; font-size:1rem; }
+
+.practicePanel { max-width:560px; margin-inline:auto; }
+.practiceHeading { display:flex; align-items:center; justify-content:space-between; gap:10px; }
+.practicePanel .practiceFelt { position:static; transform:none; width:min(100%,240px); min-height:132px; margin:4px auto; }
+.turnHelp summary { min-height:44px; align-content:center; }

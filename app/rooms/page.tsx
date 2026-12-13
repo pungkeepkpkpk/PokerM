@@ -424,7 +424,7 @@ export default function RoomsPage() {
       <button type="button" onClick={() => go()}>กลับหน้าเข้าโต๊ะ</button>
     </section> : !activeRoom ? <>
       <section className={`hero ${styles.hero}`}><h1>{mode === "create" ? "สร้างห้อง" : mode === "join" ? "เข้าร่วมห้อง" : mode === "cosmetics" ? "Cosmetics" : statistics ? "สถิติ" : mode === "login" ? "บัญชี PokerM" : "ห้อง Poker"}</h1>
-        <p>{mode === "create" ? "ตั้งค่าชิปเริ่มต้นและ Blind ก่อนส่ง QR ให้ผู้เล่น" : mode === "join" ? "ใช้รหัสจาก Host แล้วเลือกชื่อที่ใช้บนโต๊ะ" : mode === "cosmetics" ? "ปรับสกิน ธีมโต๊ะ และธีมชิป" : statistics ? "ดูสถิติและประวัติของแต่ละเกม" : mode === "login" ? "จัดการบัญชีและวิธีเข้าสู่ระบบ" : "สร้างโต๊ะหรือเข้าร่วมด้วยชิปจำลอง"}</p>
+        <p>{mode === "create" ? "ตั้งค่าชิปเริ่มต้นและ Blind ก่อนส่ง QR ให้ผู้เล่น" : mode === "join" ? "ใช้รหัสจาก Host และชื่อที่เพื่อนรู้จัก" : mode === "cosmetics" ? "ปรับสกิน ธีมโต๊ะ และธีมชิป" : statistics ? "ดูสถิติและประวัติของแต่ละเกม" : mode === "login" ? "จัดการบัญชีและวิธีเข้าสู่ระบบ" : "สร้างโต๊ะหรือเข้าร่วมด้วยชิปจำลอง"}</p>
       </section>
       <div className={styles.grid}>
         {(!mode || mode === "create") && <section className={styles.panel}><h2>{owner?.signedIn ? "ตั้งค่าโต๊ะ" : "ล็อกอินก่อนสร้างห้อง"}</h2>
@@ -500,6 +500,10 @@ export default function RoomsPage() {
       </section>}
     </> : <>
       <section className={`hero ${styles.hero}`}><h1>{activeRoom.title}</h1><p>SB {game?.sb ?? activeRoom.options.sb} / BB {game?.bb ?? activeRoom.options.bb}</p>{activeRoom.clock && <BlindClock key={activeRoom.id} clock={activeRoom.clock} sound={profile.sound} />}</section>
+      {host && route.page === "stats" && !game && activeRoom.receipts.length > 0 && <section className={styles.panel}>
+        <h2>เล่นต่อกับวงเดิม</h2><p>ใช้ที่นั่งและลิงก์เชิญเดิม ตราบใดที่ยังไม่ได้เปลี่ยนรหัส</p>
+        <button type="button" className={styles.primary} disabled={busy} onClick={() => go(activeRoom.id)}>กลับโต๊ะเพื่อเริ่มรอบใหม่</button>
+      </section>}
       <nav className={styles.nav} aria-label="หน้า Poker">
         {pages.map(page => <button key={page.id} type="button" aria-current={route.page === page.id ? "page" : undefined} disabled={busy} onClick={() => go(activeRoom.id, page.id)}>{page.label}</button>)}
       </nav>
@@ -631,7 +635,7 @@ export default function RoomsPage() {
             {active && <button disabled={unavailable} onClick={() => void submit({ op: game?.paused ? "resume" : "pause" })}>{game?.paused ? "เล่นต่อ" : "พักเกม"}</button>}
             {active && <button disabled={unavailable} onClick={() => confirm("ยกเลิกมือนี้?", "คืน Chips ที่ลงในมือนี้", { op: "cancelHand" })}>ยกเลิกมือ</button>}
             {activeRoom.canUndo && <button disabled={unavailable} onClick={() => confirm("ย้อนผลมือล่าสุด?", "คืนชิปที่จ่ายและกลับไปเลือกผู้ชนะใหม่", { op: "undoResult" })}>Undo ผลมือ</button>}
-            {game?.phase === "finished" && <button disabled={unavailable} onClick={() => confirm("ปิดเกม?", "บันทึกใบสรุปและเปิดให้เริ่มเกมใหม่", { op: "archive" })}>ปิดเกม</button>}
+            {game?.phase === "finished" && <button disabled={unavailable} onClick={() => confirm("ปิดเกม?", "บันทึกใบสรุปและเก็บที่นั่งกับลิงก์เชิญเดิมไว้สำหรับรอบถัดไป", { op: "archive" })}>ปิดเกม</button>}
           </div>
           {game?.phase === "showdown" && <form onSubmit={event => {
             event.preventDefault(); void submit({ op: "settle", winnerNames: activeRoom.pots.map((_, i) => winners[i] ?? []) });
@@ -680,6 +684,10 @@ export default function RoomsPage() {
             <button type="button" className={styles.primary} disabled={unavailable} onClick={() => play("match")}>{actions.due ? `Call ${actions.due}` : "Check"}</button>
             {actions.raise && <button type="button" className={styles.green} disabled={unavailable} aria-expanded={raiseOpen} onClick={() => { setWager(String(actions.min)); setRaiseOpen(!raiseOpen); }}>Raise</button>}
           </div>
+          {game?.hand === 1 && <details className={styles.turnHelp}>
+            <summary>คำสั่งนี้ใช้ยังไง</summary>
+            <p>{actions.due ? `Call ลงเพิ่ม ${actions.due} ชิปเพื่อตามยอด` : "Check ผ่านตาโดยไม่ลงชิปเพิ่ม"} · Fold ออกจากมือนี้{actions.raise ? " · Raise เพิ่มยอดเดิมพัน" : ""}</p>
+          </details>}
           {actions.raise && raiseOpen && <form className={`poker-raise ${styles.line}`} onSubmit={event => { event.preventDefault(); play("raise", Number(wager)); }}>
             <label>ยอด Raise รวม<input type="number" min={actions.min} max={actions.max} required value={wager} onChange={event => setWager(event.target.value)} /></label>
             <button type="button" disabled={unavailable} onClick={() => play("raise", actions.max)}>All-in</button>

@@ -549,6 +549,7 @@ export default function LedgerPage() {
             <div className="role-options ledger-entry">
               <a className="role-option ledger-primary" href="/rooms?mode=create"><Plus aria-hidden="true"/><span><strong>สร้างโต๊ะ</strong><small>ตั้งโต๊ะและเชิญเพื่อนด้วย QR</small></span></a>
               <a className="role-option" href="/rooms?mode=join"><Spade aria-hidden="true"/><span><strong>เข้าร่วมด้วยรหัส</strong><small>ใช้รหัสห้อง 6 ตัว เข้าด้วยบัญชีหรือ Guest</small></span></a>
+              <a className="role-option ledger-practice" href="/practice"><Spade aria-hidden="true"/><span><strong>ลองเดินมือคนเดียว</strong><small>ฝึก Call, Check และ Fold ด้วยชิปจำลอง</small></span></a>
               <a className="role-option" href="/games"><LayoutGrid aria-hidden="true"/><span><strong>เลือกเกม</strong><small>Universal Game และ Poker</small></span></a>
             </div>
           </>}

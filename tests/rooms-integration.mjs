@@ -409,6 +409,14 @@ try {
   await db.prepare("DELETE FROM room_join_limits").run();
   for (let attempt = 0; attempt < 30; attempt += 1) await join(stranger, { invite: "A0A0A0" }, "No match", 404);
   await join(stranger, { invite: "A0A0A0" }, "No match", 429);
+  const archivedRoom = await get(hostB, bId);
+  const returningGuest = await get(p4, bId);
+  const nextRound = await action(hostB, archivedRoom, "start");
+  assert.equal(nextRound.game.phase, "playing");
+  assert.equal(nextRound.invite, archivedRoom.invite);
+  assert.deepEqual(nextRound.members, archivedRoom.members);
+  assert.equal((await get(p4, bId)).seat, returningGuest.seat);
+  assert.deepEqual(nextRound.receipts, archivedRoom.receipts);
   console.log("PASS: six-character invites, case-insensitive legacy invites and attempt limit");
   console.log("PASS: real Passkey signatures, Host ownership continuity, standalone registration, replay, origin and sign-out");
   console.log("PASS: account Host recovery on a fresh client, owned-room lists, cross-room denial, legacy linking and old-cookie revocation");

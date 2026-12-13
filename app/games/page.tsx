@@ -18,6 +18,7 @@ const games = [
     description: "ตั้งโต๊ะ เชิญเพื่อน และใช้ชิปจำลองเดินมือสำหรับวงไพ่จริง",
     href: "/rooms",
     Icon: Spade,
+    details: "2–9 คน · Texas Hold’em",
   },
 ];
 
@@ -37,10 +38,10 @@ export default function GamesPage() {
         <h1>เลือกเกม</h1>
       </section>
       <ul className="game-catalog-grid">
-        {games.map(({ id, name, description, href, Icon }) => <li key={id}>
+        {games.map(({ id, name, description, href, Icon, details }) => <li key={id}>
           <a className="game-catalog-card" data-game={id} href={href}>
             <span className="game-catalog-icon"><Icon aria-hidden="true"/></span>
-            <span><strong>{name}</strong><small>{description}</small></span>
+            <span><strong>{name}</strong><small>{details && <b>{details} · </b>}{description}</small></span>
           </a>
         </li>)}
       </ul>
