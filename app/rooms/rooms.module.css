@@ -160,7 +160,8 @@
 .shell[data-dark] :is(input:not([type=checkbox]),select) { background:#243452; color:#edf2ff; border-color:#5f7393; }
 .shell[data-dark] :is(.role,.roomCode) { background:#243452; color:#edf2ff; }
 .shell[data-dark] .skeleton span { background:#374867; }
-.shell[data-dark] :global(.poker-player-controls) { color:#182a43; }
+.shell[data-dark] :global(.poker-player-controls) { color:#edf2ff; }
+.shell[data-dark][data-your-turn="true"] :global(.poker-player-controls) { background:#1b2740; color:#edf2ff; }
 .shell[data-dark] :global(.poker-seats) { color:#182a43; }
 @media (prefers-reduced-motion:no-preference) {
   .skeleton span { animation:skeleton 1.4s ease-in-out infinite alternate; }

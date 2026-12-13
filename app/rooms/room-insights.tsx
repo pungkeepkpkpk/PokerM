@@ -1,8 +1,10 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { biggestHand, roomStandings, type Receipt } from "../../lib/room-insights";
 import { settle } from "../../lib/ledger.mjs";
+import { chipCatalog } from "../../lib/room-profile.mjs";
+import { PokerChipStacks } from "../poker-table-visuals";
 import type { RoomLook } from "./room-look";
 import styles from "./rooms.module.css";
 
@@ -43,6 +45,8 @@ export function RoomStandings({ receipts }: { receipts: Receipt[] }) {
 
 export function ReceiptCard({ title, receipt, look }: { title: string; receipt: Receipt; look?: RoomLook }) {
   const [status, setStatus] = useState("");
+  const sharePreview = useRef<HTMLDivElement>(null);
+  const chipName = chipCatalog.find(chip => chip.id === look?.chips)?.name;
   const best = biggestHand(receipt.history);
   const players = (receipt.players ?? []).map(row => ({ ...row, net: row.stack + row.cashedOut - row.bought }));
   const sorted = [...players].sort((a, b) => b.net - a.net);
@@ -91,6 +95,38 @@ export function ReceiptCard({ title, receipt, look }: { title: string; receipt: 
         context.font = index === 0 ? "bold 72px sans-serif" : "44px sans-serif";
         context.fillText(line, 88, 295 + index * 114, 904);
       });
+      if (chipName && sharePreview.current) {
+        const palette = getComputedStyle(sharePreview.current);
+        for (const [index, value] of [100, 25, 5, 1].entries()) {
+          const x = 120 + index * 72;
+          const y = 974;
+          context.beginPath();
+          const shape = palette.getPropertyValue("--chip-shape").trim();
+          if (shape.startsWith("polygon(")) {
+            shape.slice(8, -1).split(",").forEach((point, corner) => {
+              const [px, py] = point.trim().split(/\s+/).map(Number.parseFloat);
+              const cx = x - 27 + px * .54, cy = y - 19 + py * .38;
+              if (corner === 0) context.moveTo(cx, cy);
+              else context.lineTo(cx, cy);
+            });
+            context.closePath();
+          } else context.ellipse(x, y, 27, 19, 0, 0, Math.PI * 2);
+          context.fillStyle = palette.getPropertyValue(`--chip-${value}-face`).trim() || "#243c59";
+          context.fill();
+          context.lineWidth = 4;
+          context.strokeStyle = palette.getPropertyValue("--chip-inlay-color").trim() || "#f3e8ca";
+          context.setLineDash([5, 3]);
+          context.stroke();
+          context.setLineDash([]);
+          context.fillStyle = "#fff";
+          context.font = "bold 17px sans-serif";
+          context.textAlign = "center";
+          context.fillText(String(value), x, y + 6);
+        }
+        context.textAlign = "start";
+        context.font = "28px sans-serif";
+        context.fillText(chipName, 420, 982);
+      }
       const blob = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, "image/png"));
       if (!blob) throw new Error();
       const file = new File([blob], "pokerm-summary.png", { type: blob.type });
@@ -109,7 +145,7 @@ export function ReceiptCard({ title, receipt, look }: { title: string; receipt: 
   }
 
   return <div className={styles.receipt}>
-    <div className={styles.shareCard} data-room-look={look?.felt} data-crest={look?.crest || undefined}><strong>♠ PokerM {look?.crest && <span className={styles.roomCrest}>M</span>}</strong><h3>{labels[0]}</h3>{labels.slice(1).map((label, index) => <p key={index}>{label}</p>)}</div>
+    <div ref={sharePreview} className={styles.shareCard} data-chip-theme={look?.chips} data-room-look={look?.felt} data-crest={look?.crest || undefined}><strong>♠ PokerM {look?.crest && <span className={styles.roomCrest}>M</span>}</strong><h3>{labels[0]}</h3>{labels.slice(1).map((label, index) => <p key={index}>{label}</p>)}{chipName && <div><PokerChipStacks amount={131}/><small>{chipName}</small></div>}</div>
     <button type="button" onClick={() => void shareImage()}>แชร์ภาพสรุป</button>
     {status && <p role="status">{status}</p>}
     <h3>บัญชีชิปจำลอง</h3>

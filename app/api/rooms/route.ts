@@ -338,6 +338,8 @@ export async function POST(req: Request) {
       const room = await readRoom(db, "invite", body.invite);
       if (!room) return missing();
       const state: Snapshot = JSON.parse(room.snapshot);
+      if (!["join", "watch"].includes(String(body.intent))) return bad("เลือกประเภทคำเชิญ");
+      if (body.intent === "watch" ? !state.watchKey : state.entry === "locked") return missing();
       return response({ look: state.look });
     }
     if (op === "watch") {

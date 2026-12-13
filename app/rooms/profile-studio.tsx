@@ -34,7 +34,7 @@ export default function ProfileStudio({ profile, onSave }: { profile: RoomProfil
           <span className={styles.seatFrame} data-frame={draft.frame ?? "none"}><PlayerAvatar skin={draft.avatar}/></span>
           <PokerChipStacks amount={131}/>
         </div>
-        <p>ตัวอย่างบนโต๊ะ</p>
+        <p>กำลังลอง · เห็นเฉพาะคุณ</p>
       </div>
       <div className={styles.studioControls}>
         <fieldset className={styles.skinFieldset}>
@@ -75,7 +75,7 @@ export default function ProfileStudio({ profile, onSave }: { profile: RoomProfil
               <span>{theme.name}</span>
             </label>)}</div>
         </fieldset>
-        <button className={styles.primary} disabled={!changed || saving}>{saving ? "กำลังบันทึก…" : "บันทึกการตั้งค่า"}</button>
+        <button className={styles.primary} disabled={!changed || saving}>{saving ? "กำลังบันทึก…" : "บันทึกกับบัญชี"}</button>
       </div>
     </div>
   </form>;

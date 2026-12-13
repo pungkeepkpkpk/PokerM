@@ -151,7 +151,7 @@ export default function RoomsPage() {
     const controller = new AbortController();
     setInviteLook(undefined);
     if (!route.table && route.invite && (route.mode === "join" || route.mode === "watch")) {
-      request<{ look?: RoomLook }>("", { op: "inviteLook", invite: route.invite }, controller.signal)
+      request<{ look?: RoomLook }>("", { op: "inviteLook", invite: route.invite, intent: route.mode }, controller.signal)
         .then(data => { if (!controller.signal.aborted) setInviteLook(data.look); }).catch(() => {});
     }
     return () => controller.abort();
@@ -336,7 +336,7 @@ export default function RoomsPage() {
         if (action.op === "rotateInvite") setNotice("เปลี่ยนรหัสแล้ว แชร์รหัสหรือ QR ใหม่ให้เพื่อน");
         if (action.op === "approveJoin") setNotice("อนุมัติแล้ว ผู้เล่นกดตรวจสถานะเพื่อเข้าโต๊ะได้");
         if (action.op === "setRoomLook") setNotice("บันทึกธีมสำหรับทั้งโต๊ะแล้ว");
-        if (action.op === "equipSeat") setNotice("ใช้ตัวละครและกรอบที่นั่งแล้ว");
+        if (action.op === "equipSeat") setNotice("ใช้กับที่นั่งนี้แล้ว · คนที่โต๊ะเห็นลุคใหม่");
         if (action.op === "setEntry") setNotice("บันทึกการรับผู้เล่นแล้ว");
         if (action.op === "rejectJoin") setNotice("นำคำขอออกแล้ว");
         if (data.recoveryCode) {
@@ -488,7 +488,7 @@ export default function RoomsPage() {
     void submit({ op: "join", invite: String(data.get("invite")).trim().toLowerCase(), name: data.get("name") });
   }
 
-  return <main className={`${styles.shell} poker-theme poker-workspace ${route.table || mode === "join" ? "" : "dashboard-safe"}`} data-dark={dark || undefined} data-your-turn={yourTurn || undefined} data-table-theme={profile.table} data-room-look={activeRoom?.look?.felt ?? inviteLook?.felt} data-chip-theme={activeRoom?.look?.chips ?? profile.chips} lang="th">
+  return <main className={`${styles.shell} poker-theme poker-workspace ${route.table || mode === "join" ? "" : "dashboard-safe"}`} data-dark={dark || undefined} data-your-turn={yourTurn || undefined} data-table-theme={profile.table} data-room-look={activeRoom?.look?.felt ?? inviteLook?.felt} data-chip-theme={activeRoom?.look?.chips ?? inviteLook?.chips ?? profile.chips} lang="th">
     <div className={styles.roomContent}>
     <header className={styles.header}>
       <a className={styles.brand} href="/"><span>♠ Poker<span className="brand-gold">M</span></span></a>
@@ -525,7 +525,7 @@ export default function RoomsPage() {
       {owner?.enabled && !owner.signedIn && hostLogin()}
       <button type="button" onClick={() => go()}>กลับหน้าเข้าโต๊ะ</button>
     </section> : !activeRoom ? <>
-      <section className={`hero ${styles.hero}`}>{inviteLook?.crest && <span className={styles.roomCrest} aria-label="ตรา M ทอง">M</span>}<h1>{mode === "create" ? "สร้างห้อง" : mode === "join" ? "เข้าร่วมห้อง" : mode === "watch" ? "ดูโต๊ะสด" : mode === "cosmetics" ? "แต่งตัวละครและโต๊ะ" : statistics ? "สถิติ" : mode === "login" ? "บัญชี PokerM" : "ห้อง Poker"}</h1>
+      <section className={`hero ${styles.hero}`}>{inviteLook?.crest && <span className={styles.roomCrest} aria-label="ตรา M ทอง">M</span>}{inviteLook && <PokerChipStacks amount={131}/>}<h1>{mode === "create" ? "สร้างห้อง" : mode === "join" ? "เข้าร่วมห้อง" : mode === "watch" ? "ดูโต๊ะสด" : mode === "cosmetics" ? "แต่งตัวละครและโต๊ะ" : statistics ? "สถิติ" : mode === "login" ? "บัญชี PokerM" : "ห้อง Poker"}</h1>
         {!cosmetics && <p>{mode === "create" ? "ตั้งค่าชิปเริ่มต้นและ Blind ก่อนส่ง QR ให้ผู้เล่น" : mode === "watch" ? "ใส่รหัสจาก Host เพื่อดูโต๊ะที่เปิดให้ผู้ชม" : mode === "join" ? "ใช้รหัสจาก Host และชื่อที่เพื่อนรู้จัก" : statistics ? "ดูสถิติและประวัติของแต่ละเกม" : mode === "login" ? "จัดการบัญชีและวิธีเข้าสู่ระบบ" : "สร้างโต๊ะหรือเข้าร่วมด้วยชิปจำลอง"}</p>}
       </section>
       <div className={styles.grid} data-single={Boolean(mode) || undefined}>
@@ -645,7 +645,7 @@ export default function RoomsPage() {
         <a className={styles.secondaryLink} href="#table-settings" onClick={() => setTableSettingsOpen(true)}>ตั้งค่าโต๊ะ</a>
       </section>}
       {owner?.signedIn && activeRoom.seat && route.page === "table" && <div className={styles.buttons}>
-        <button type="button" disabled={unavailable} onClick={() => void submit({ op: "equipSeat" })}>ใช้ลุคของฉันกับที่นั่งนี้</button>
+        <button type="button" disabled={unavailable} onClick={() => void submit({ op: "equipSeat" })}>ใช้ลุคที่บันทึกกับที่นั่งนี้</button>
         <a className={styles.secondaryLink} href="/rooms?mode=cosmetics">แต่งที่นั่ง</a>
       </div>}
       {!!activeRoom.pending?.length && route.page !== "stats" && <a className={styles.secondaryLink} href="#join-requests">คำขอเข้าโต๊ะ ({activeRoom.pending.length})</a>}

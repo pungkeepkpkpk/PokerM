@@ -442,7 +442,10 @@ try {
   const signature = { felt: "signature", chips: "black-gold", crest: true };
   let themed = await action(hostB, await get(hostB, bId), "setRoomLook", { look: signature });
   assert.deepEqual((await get(p4, bId)).look, signature);
-  assert.deepEqual(await viewer("", { op: "inviteLook", invite: themed.invite }), { look: signature });
+  assert.deepEqual(await viewer("", { op: "inviteLook", invite: themed.invite, intent: "join" }), { look: signature });
+  await viewer("", { op: "inviteLook", invite: themed.invite, intent: "watch" }, 404);
+  themed = await action(hostB, themed, "setWatching", { enabled: true });
+  assert.deepEqual(await viewer("", { op: "inviteLook", invite: themed.invite, intent: "watch" }), { look: signature });
   await action(p4, themed, "setRoomLook", { look: { ...signature, crest: false } }, 404);
   themed = await action(hostB, themed, "cancelHand");
   themed = await action(hostB, themed, "archive");

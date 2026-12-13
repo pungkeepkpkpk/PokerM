@@ -17,7 +17,7 @@ export default function RoomLookSettings({ look, disabled, onSave }: {
     onSave(draft);
   }}>
     <h3>โต๊ะของวงเรา</h3>
-    <p>ผู้เล่นและผู้ชมจะเห็นธีมนี้</p>
+    <p>กำลังลอง · เห็นเฉพาะคุณ</p>
     <div className={styles.studioPreview} data-chip-theme={draft.chips} data-room-look={draft.felt}>
       <div className={styles.previewFelt}>
         {draft.crest && <strong className={styles.roomCrest}>M</strong>}
@@ -33,6 +33,7 @@ export default function RoomLookSettings({ look, disabled, onSave }: {
       </select></label>
     </div>
     <label className={styles.soundLabel}><input type="checkbox" checked={draft.crest} onChange={event => setDraft({ ...draft, crest: event.currentTarget.checked })}/> ตรา M ทอง</label>
-    <button disabled={disabled}>ใช้กับโต๊ะนี้</button>
+    <p>ผู้เล่นและผู้ชมที่มีสิทธิ์จะเห็นธีมใหม่หลังบันทึก</p>
+    <button disabled={disabled}>ใช้กับทั้งโต๊ะ</button>
   </form>;
 }
