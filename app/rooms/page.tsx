@@ -6,6 +6,7 @@ import { BookOpen, Moon, Sun } from "lucide-react";
 import BottomNavigation from "../bottom-navigation";
 import { BlindClock, ReceiptCard, RoomStandings } from "./room-insights";
 import type { Balance, Hand, Receipt } from "../../lib/room-insights";
+import RoomLookSettings, { type RoomLook } from "./room-look";
 import AccountPreview from "./account-preview";
 import ProfileStudio, { PlayerAvatar, type RoomProfile } from "./profile-studio";
 import { profileDefaults } from "../../lib/room-profile.mjs";
@@ -24,9 +25,10 @@ type Room = {
   needsOwnerLink: boolean; dealerDue?: number; game: Game | null; actions: { due: number; min: number; max: number; raise: boolean } | null; you: number; street?: string;
   pots: { amount: number; eligible: number[]; refund: number | null }[];
   canViewStats: boolean; history: Hand[]; balances: Balance[];
-  receipts: { id: string; receipt: Receipt }[];
+  receipts: { id: string; receipt: Receipt; look?: RoomLook }[];
   clock?: { minutes: number; startedAt?: number; elapsed?: number }; canUndo?: boolean;
   turnToken?: string; entry?: "open" | "approval" | "locked"; pending?: { id: string; name: string }[];
+  look?: RoomLook; seatLooks?: Record<string, { avatar: string; frame: string }>;
   recoveryCode?: string; watchingEnabled?: boolean;
 };
 type Page = "table" | "dealer" | "stats";
@@ -144,6 +146,16 @@ export default function RoomsPage() {
   const [recovery, setRecovery] = useState<{ table: string; name: string; code: string } | null>(null);
   const roomRef = useRef<Room | null>(null);
   useEffect(() => { roomRef.current = room; }, [room]);
+  const [inviteLook, setInviteLook] = useState<RoomLook>();
+  useEffect(() => {
+    const controller = new AbortController();
+    setInviteLook(undefined);
+    if (!route.table && route.invite && (route.mode === "join" || route.mode === "watch")) {
+      request<{ look?: RoomLook }>("", { op: "inviteLook", invite: route.invite }, controller.signal)
+        .then(data => { if (!controller.signal.aborted) setInviteLook(data.look); }).catch(() => {});
+    }
+    return () => controller.abort();
+  }, [route.invite, route.mode, route.table]);
   const [inviteLink, setInviteLink] = useState("");
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const [wager, setWager] = useState("");
@@ -323,6 +335,8 @@ export default function RoomsPage() {
         setRoom(current => current?.id === data.id && current.revision <= data.revision ? data : current);
         if (action.op === "rotateInvite") setNotice("เปลี่ยนรหัสแล้ว แชร์รหัสหรือ QR ใหม่ให้เพื่อน");
         if (action.op === "approveJoin") setNotice("อนุมัติแล้ว ผู้เล่นกดตรวจสถานะเพื่อเข้าโต๊ะได้");
+        if (action.op === "setRoomLook") setNotice("บันทึกธีมสำหรับทั้งโต๊ะแล้ว");
+        if (action.op === "equipSeat") setNotice("ใช้ตัวละครและกรอบที่นั่งแล้ว");
         if (action.op === "setEntry") setNotice("บันทึกการรับผู้เล่นแล้ว");
         if (action.op === "rejectJoin") setNotice("นำคำขอออกแล้ว");
         if (data.recoveryCode) {
@@ -474,7 +488,7 @@ export default function RoomsPage() {
     void submit({ op: "join", invite: String(data.get("invite")).trim().toLowerCase(), name: data.get("name") });
   }
 
-  return <main className={`${styles.shell} poker-theme poker-workspace ${route.table || mode === "join" ? "" : "dashboard-safe"}`} data-dark={dark || undefined} data-your-turn={yourTurn || undefined} data-table-theme={profile.table} data-chip-theme={profile.chips} lang="th">
+  return <main className={`${styles.shell} poker-theme poker-workspace ${route.table || mode === "join" ? "" : "dashboard-safe"}`} data-dark={dark || undefined} data-your-turn={yourTurn || undefined} data-table-theme={profile.table} data-room-look={activeRoom?.look?.felt ?? inviteLook?.felt} data-chip-theme={activeRoom?.look?.chips ?? profile.chips} lang="th">
     <div className={styles.roomContent}>
     <header className={styles.header}>
       <a className={styles.brand} href="/"><span>♠ Poker<span className="brand-gold">M</span></span></a>
@@ -511,7 +525,7 @@ export default function RoomsPage() {
       {owner?.enabled && !owner.signedIn && hostLogin()}
       <button type="button" onClick={() => go()}>กลับหน้าเข้าโต๊ะ</button>
     </section> : !activeRoom ? <>
-      <section className={`hero ${styles.hero}`}><h1>{mode === "create" ? "สร้างห้อง" : mode === "join" ? "เข้าร่วมห้อง" : mode === "watch" ? "ดูโต๊ะสด" : mode === "cosmetics" ? "แต่งตัวละครและโต๊ะ" : statistics ? "สถิติ" : mode === "login" ? "บัญชี PokerM" : "ห้อง Poker"}</h1>
+      <section className={`hero ${styles.hero}`}>{inviteLook?.crest && <span className={styles.roomCrest} aria-label="ตรา M ทอง">M</span>}<h1>{mode === "create" ? "สร้างห้อง" : mode === "join" ? "เข้าร่วมห้อง" : mode === "watch" ? "ดูโต๊ะสด" : mode === "cosmetics" ? "แต่งตัวละครและโต๊ะ" : statistics ? "สถิติ" : mode === "login" ? "บัญชี PokerM" : "ห้อง Poker"}</h1>
         {!cosmetics && <p>{mode === "create" ? "ตั้งค่าชิปเริ่มต้นและ Blind ก่อนส่ง QR ให้ผู้เล่น" : mode === "watch" ? "ใส่รหัสจาก Host เพื่อดูโต๊ะที่เปิดให้ผู้ชม" : mode === "join" ? "ใช้รหัสจาก Host และชื่อที่เพื่อนรู้จัก" : statistics ? "ดูสถิติและประวัติของแต่ละเกม" : mode === "login" ? "จัดการบัญชีและวิธีเข้าสู่ระบบ" : "สร้างโต๊ะหรือเข้าร่วมด้วยชิปจำลอง"}</p>}
       </section>
       <div className={styles.grid} data-single={Boolean(mode) || undefined}>
@@ -602,7 +616,7 @@ export default function RoomsPage() {
       </AccountPreview>}
       {statistics && owner?.signedIn && <section className={styles.panel}><h2>Universal Game · สมุดยอด</h2><p>สถิติจากสมุดยอดเดิม</p><a className={styles.secondaryLink} href="/?game=universal">เปิด Universal Game</a></section>}
       {owner?.signedIn && mode !== "join" && mode !== "login" && <section className={styles.panel}>
-        <h2>{mode === "cosmetics" ? "สกินและธีม" : statistics ? "สถิติ Poker" : "โต๊ะของฉัน"}</h2>
+        <h2>{mode === "cosmetics" ? "ที่นั่งของฉัน" : statistics ? "สถิติ Poker" : "โต๊ะของฉัน"}</h2>
         {mode === "cosmetics" && <ProfileStudio profile={profile} onSave={saveProfile}/>}
         {mode !== "cosmetics" && (owner.tables.length ? <ul className={styles.tableCards}>{owner.tables.map(table => <li key={table.id}>
           <button type="button" onClick={() => go(table.id, statistics ? "stats" : "table")}>
@@ -612,7 +626,7 @@ export default function RoomsPage() {
         </li>)}</ul> : <p>{statistics ? "สร้างหรือเข้าร่วมโต๊ะเพื่อเริ่มดูสถิติ" : "ยังไม่มีโต๊ะในบัญชีนี้"}</p>)}
       </section>}
     </> : <>
-      <section className={`hero ${styles.hero}`}><h1>{activeRoom.title}</h1><p>SB {game?.sb ?? activeRoom.options.sb} / BB {game?.bb ?? activeRoom.options.bb}</p>{activeRoom.clock && <BlindClock key={activeRoom.id} clock={activeRoom.clock} sound={soundEnabled} />}</section>
+      <section className={`hero ${styles.hero}`}>{activeRoom.look?.crest && <span className={styles.roomCrest} aria-label="ตรา M ทอง">M</span>}<h1>{activeRoom.title}</h1><p>SB {game?.sb ?? activeRoom.options.sb} / BB {game?.bb ?? activeRoom.options.bb}</p>{activeRoom.clock && <BlindClock key={activeRoom.id} clock={activeRoom.clock} sound={soundEnabled} />}</section>
       {host && route.page === "stats" && !game && activeRoom.receipts.length > 0 && <section className={styles.panel}>
         <h2>เล่นต่อกับวงเดิม</h2><p>ใช้ที่นั่งและลิงก์เชิญเดิม ตราบใดที่ยังไม่ได้เปลี่ยนรหัส</p>
         <button type="button" className={styles.primary} disabled={busy} onClick={() => go(activeRoom.id)}>กลับโต๊ะเพื่อเริ่มรอบใหม่</button>
@@ -630,6 +644,10 @@ export default function RoomsPage() {
           </div>
         <a className={styles.secondaryLink} href="#table-settings" onClick={() => setTableSettingsOpen(true)}>ตั้งค่าโต๊ะ</a>
       </section>}
+      {owner?.signedIn && activeRoom.seat && route.page === "table" && <div className={styles.buttons}>
+        <button type="button" disabled={unavailable} onClick={() => void submit({ op: "equipSeat" })}>ใช้ลุคของฉันกับที่นั่งนี้</button>
+        <a className={styles.secondaryLink} href="/rooms?mode=cosmetics">แต่งที่นั่ง</a>
+      </div>}
       {!!activeRoom.pending?.length && route.page !== "stats" && <a className={styles.secondaryLink} href="#join-requests">คำขอเข้าโต๊ะ ({activeRoom.pending.length})</a>}
       {offline && <p className={styles.error} role="status">กำลังเชื่อมต่อโต๊ะใหม่…</p>}
       {route.page === "stats" && activeRoom.role !== "Spectator" ? !activeRoom.canViewStats ? <AccountPreview stats>
@@ -644,7 +662,7 @@ export default function RoomsPage() {
           {!activeRoom.history.length && !activeRoom.receipts.length && <p>ยังไม่มีประวัติ</p>}
           {activeRoom.history.map((hand, i) => <details key={i}><summary>มือ {hand.hand ?? hand.number ?? i + 1} · {hand.result ?? "กำลังเล่น"}</summary>{hand.moves?.map((move, j) => <p key={j}>{move.actor} · {move.move}</p>)}</details>)}
           {activeRoom.receipts.map((entry, index) => <details key={entry.id} open={index === 0 || undefined}><summary>{new Date(entry.receipt.closedAt).toLocaleString("th-TH")} · {entry.receipt.handCount} มือ</summary>
-            <ReceiptCard title={activeRoom.title} receipt={entry.receipt} />
+            <ReceiptCard title={activeRoom.title} receipt={entry.receipt} look={entry.look} />
             {host && <button type="button" disabled={unavailable} onClick={() => confirm("ลบใบสรุป?", "ลบใบสรุปนี้จากโต๊ะ", { op: "deleteReceipt", receipt: entry.id })}>ลบใบสรุป</button>}
           </details>)}
         </section>
@@ -658,7 +676,8 @@ export default function RoomsPage() {
           </div>}
           {game ? <div className={`poker-felt ${game.seats.length === 2 ? "poker-heads-up" : ""}`}>
             <div className={`poker-center ${styles.tablePulse}`} key={`${game.hand}-${game.phase === "finished" ? "award" : "deal"}`}>
-              <div className="poker-felt-suits" aria-hidden="true">♠ ♥ ♣ ♦</div>
+              {activeRoom.look?.crest ? <strong className={styles.roomCrest} aria-label="ตรา M ทอง">M</strong>
+                : <div className="poker-felt-suits" aria-hidden="true">♠ ♥ ♣ ♦</div>}
               <strong>{game.result ? pokerResultText(game.result) : "กองกลาง"}</strong>
               {game.phase !== "finished" && <><span className="poker-pot-label">Pot {pad} Chips</span><PokerChipStacks amount={pad}/></>}
             </div>
@@ -669,7 +688,9 @@ export default function RoomsPage() {
                 data-move={action} data-sitting-out={seat.sittingOut || undefined} aria-current={game.turn === i ? "true" : undefined}>
                 <div className="poker-seat-content">
                   <div className="poker-seat-info">
-                    <strong>{activeRoom.you === i && owner?.signedIn && <PlayerAvatar skin={profile.avatar} small/>}{i + 1}. {seat.name}{route.page === "table" && activeRoom.you === i ? " (คุณ)" : ""}</strong>
+                    <strong>{activeRoom.seatLooks && Object.hasOwn(activeRoom.seatLooks, seat.name) ?
+                      <span className={styles.seatFrame} data-frame={activeRoom.seatLooks[seat.name].frame}><PlayerAvatar skin={activeRoom.seatLooks[seat.name].avatar} small/></span>
+                      : activeRoom.you === i && owner?.signedIn && <PlayerAvatar skin={profile.avatar} small/>}{i + 1}. {seat.name}{route.page === "table" && activeRoom.you === i ? " (คุณ)" : ""}</strong>
                     {game.turn === i && <small>ถึงตา</small>}
                     {seat.sittingOut && <small>{active && seat.in ? "พักมือถัดไป" : "Sit Out"}</small>}
                   </div>
@@ -718,6 +739,8 @@ export default function RoomsPage() {
             : owner?.enabled && hostLogin())}
           <details className={styles.settingsDetails} id="table-settings" open={tableSettingsOpen || undefined} onToggle={event => setTableSettingsOpen(event.currentTarget.open)}>
             <summary>ตั้งค่าโต๊ะ</summary>
+            <RoomLookSettings key={`${activeRoom.id}:${JSON.stringify(activeRoom.look)}`} look={activeRoom.look} disabled={unavailable}
+              onSave={look => void submit({ op: "setRoomLook", look })}/>
             <div className={styles.personalSettings}>
               <label>ใครเข้าเล่นได้<select value={activeRoom.entry ?? "open"} disabled={unavailable} onChange={event => void submit({ op: "setEntry", entry: event.target.value })}>
                 <option value="open">มีรหัสก็เข้าได้</option><option value="approval">รอฉันอนุมัติ</option><option value="locked">ปิดรับผู้เล่นใหม่</option>

@@ -8,7 +8,7 @@ import { mergePokerBalances, pokerBalances, pokerName, resetPokerBalances } from
 
 import { hasPasskey, passkeyOwner, passkeyRequest } from "../../../lib/rooms-passkeys.mjs";
 
-import { profileDefaults, selectProfile, validProfile } from "../../../lib/room-profile.mjs";
+import { profileDefaults, profileValues, selectProfile, validProfile, validRoomLook, validSeatFrame } from "../../../lib/room-profile.mjs";
 
 export const dynamic = "force-dynamic";
 
@@ -36,13 +36,16 @@ async function allowJoinAttempt(db: D1Database, req: Request) {
   return result.results.length !== 0;
 }
 type VisibleSeat = { name: string; stack: number; total: number; bet: number; in: boolean; fold: boolean; sittingOut?: boolean; lastMove?: string; lastAction?: string };
-type Member = { name: string; code: string; approvalId?: string; recovery?: { digest: string; expires: number } };
+type RoomLook = { felt: string; chips: string; crest: boolean };
+type SeatLook = { avatar: string; frame: string };
+type Member = { look?: SeatLook; name: string; code: string; approvalId?: string; recovery?: { digest: string; expires: number } };
 type Options = { stack: number; sb: number; bb: number };
 type Snapshot = {
   title: string;
   clock?: { minutes: number; startedAt?: number; elapsed?: number; growth?: number };
   turnNonce?: string;
   watchKey?: string;
+  look?: RoomLook;
   entry?: "open" | "approval" | "locked";
   pending?: Record<string, { id: string; name: string }>;
   rejected?: { id: string; actor: string }[];
@@ -50,13 +53,13 @@ type Snapshot = {
   members: Record<string, Member>;
   game: ReturnType<typeof applyPoker>;
   balances: { name: string; cents: number }[];
-  receipts: { id: string; receipt: NonNullable<ReturnType<typeof pokerReceipt>> }[];
+  receipts: { id: string; receipt: NonNullable<ReturnType<typeof pokerReceipt>>; look?: RoomLook }[];
 };
 type Room = { id: string; invite: string; host: string; owner_account: string | null; revision: number; snapshot: string };
 type Role = "Host" | "Player" | "Spectator";
 
-const hostOps = new Set(["setWatching", "setEntry", "rotateInvite", "approveJoin", "rejectJoin", "issueRecovery", "configure", "start", "undoResult", "cancelHand", "pause", "resume", "settle", "archive", "resetStats", "deleteReceipt", "removePlayer"]);
-const playerOps = new Set(["act", "sitOut", "resumeSeat", "adjustChips"]);
+const hostOps = new Set(["setRoomLook", "setWatching", "setEntry", "rotateInvite", "approveJoin", "rejectJoin", "issueRecovery", "configure", "start", "undoResult", "cancelHand", "pause", "resume", "settle", "archive", "resetStats", "deleteReceipt", "removePlayer"]);
+const playerOps = new Set(["equipSeat", "act", "sitOut", "resumeSeat", "adjustChips"]);
 const bad = (message: string, status = 400) => response({ message }, status);
 const missing = () => bad("ไม่พบโต๊ะหรือคุณไม่มีสิทธิ์เข้าโต๊ะนี้", 404);
 const stale = () => bad("โต๊ะเพิ่งอัปเดต กรุณาตรวจสถานะแล้วลองอีกครั้ง", 409);
@@ -125,6 +128,8 @@ function projectRoom(room: Room, state: Snapshot, actor: string | undefined, rol
       ({ name, stack, total, bet, in: inHand, fold, sittingOut, lastMove, lastAction })),
   } : game;
   return {
+    look: state.look,
+    seatLooks: Object.fromEntries(Object.values(state.members).filter(member => member.look).map(member => [member.name, member.look])),
     id: room.id, title: state.title, revision: room.revision, role, options: state.options,
     invite: role === "Host" ? room.invite.toUpperCase() : undefined, members: Object.values(state.members).map(member => member.name),
     seat: seat?.name, game: visibleGame, actions, you, street, pots, dealerDue,
@@ -328,7 +333,13 @@ export async function POST(req: Request) {
       }
       return bad("สร้างรหัสห้องไม่ได้ชั่วคราว กรุณาลองอีกครั้ง", 503);
     }
-    if ((op === "join" || op === "watch" || op === "recoverMember") && !await allowJoinAttempt(db, req)) return bad("ลองรหัสบ่อยเกินไป รอสักครู่แล้วลองอีกครั้ง", 429);
+    if ((op === "join" || op === "watch" || op === "recoverMember" || op === "inviteLook") && !await allowJoinAttempt(db, req)) return bad("ลองรหัสบ่อยเกินไป รอสักครู่แล้วลองอีกครั้ง", 429);
+    if (op === "inviteLook") {
+      const room = await readRoom(db, "invite", body.invite);
+      if (!room) return missing();
+      const state: Snapshot = JSON.parse(room.snapshot);
+      return response({ look: state.look });
+    }
     if (op === "watch") {
       const room = await readRoom(db, "invite", body.invite);
       if (!room) return missing();
@@ -415,7 +426,19 @@ export async function POST(req: Request) {
 
       let event: "player_removed" | "player_joined" | undefined;
       let recoveryCode: string | undefined;
-      if (op === "setWatching") {
+      if (op === "setRoomLook") {
+        if (!validRoomLook(body.look)) return bad("ตรวจธีมโต๊ะและชิป");
+        const { felt, chips, crest } = body.look as RoomLook;
+        state.look = { felt, chips, crest };
+      } else if (op === "equipSeat") {
+        if (!account) return bad("เข้าสู่ระบบก่อนแต่งที่นั่ง", 401);
+        const saved = await db.prepare("SELECT settings FROM room_profiles WHERE owner=?").bind(account).first<{settings: string}>();
+        const profile = saved ? JSON.parse(saved.settings) : profileDefaults;
+        seat!.look = {
+          avatar: profileValues.avatar.includes(profile.avatar) ? profile.avatar : profileDefaults.avatar,
+          frame: validSeatFrame(profile.frame) ? profile.frame : "none",
+        };
+      } else if (op === "setWatching") {
         if (typeof body.enabled !== "boolean") return bad("เลือกสถานะผู้ชม");
         if (body.enabled) state.watchKey ??= key(32);
         else delete state.watchKey;
@@ -476,7 +499,7 @@ export async function POST(req: Request) {
         catch (error) { if (error instanceof Error && error.constructor === Error) throw new GameRuleError(error.message); throw error; }
         if (!receipt) return bad("ยังไม่มีเกมให้บันทึก");
         if (state.receipts.length >= 100) return bad("ใบสรุปเต็ม ลบใบสรุปเก่าก่อนปิดเกม", 409);
-        state.receipts.unshift({ id: key(), receipt });
+        state.receipts.unshift({ id: key(), receipt, ...(state.look ? { look: state.look } : {}) });
         state.balances = mergePokerBalances(state.balances, pokerBalances(state.game));
         state.game = null;
         if (state.clock) { delete state.clock.startedAt; state.clock.elapsed = 0; }

@@ -4,8 +4,8 @@ import { useState, type CSSProperties, type FormEvent } from "react";
 import { PokerChipStacks } from "../poker-table-visuals";
 import styles from "./rooms.module.css";
 
-export type RoomProfile = { sound: boolean; table: string; chips: string; avatar: string };
-import { avatarCatalog, tableCatalog, chipCatalog } from "../../lib/room-profile.mjs";
+export type RoomProfile = { sound: boolean; table: string; chips: string; avatar: string; frame?: string };
+import { avatarCatalog, tableCatalog, chipCatalog, seatFrames } from "../../lib/room-profile.mjs";
 
 export function PlayerAvatar({ skin, small = false }: { skin: string; small?: boolean }) {
   const avatar = avatarCatalog.find(item => item.id === skin) ?? avatarCatalog[0];
@@ -19,7 +19,7 @@ export function PlayerAvatar({ skin, small = false }: { skin: string; small?: bo
 export default function ProfileStudio({ profile, onSave }: { profile: RoomProfile; onSave: (value: RoomProfile) => Promise<void> }) {
   const [draft, setDraft] = useState(profile);
   const [saving, setSaving] = useState(false);
-  const changed = Object.keys(profile).some(key => profile[key as keyof RoomProfile] !== draft[key as keyof RoomProfile]);
+  const changed = Object.keys({ ...profile, ...draft }).some(key => profile[key as keyof RoomProfile] !== draft[key as keyof RoomProfile]);
   const set = <K extends keyof RoomProfile>(key: K, value: RoomProfile[K]) => setDraft(current => ({ ...current, [key]: value }));
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -31,7 +31,7 @@ export default function ProfileStudio({ profile, onSave }: { profile: RoomProfil
     <div className={styles.studioGrid}>
       <div className={styles.studioPreview} data-table-theme={draft.table} data-chip-theme={draft.chips}>
         <div className={styles.previewFelt}>
-          <PlayerAvatar skin={draft.avatar}/>
+          <span className={styles.seatFrame} data-frame={draft.frame ?? "none"}><PlayerAvatar skin={draft.avatar}/></span>
           <PokerChipStacks amount={131}/>
         </div>
         <p>ตัวอย่างบนโต๊ะ</p>
@@ -46,6 +46,16 @@ export default function ProfileStudio({ profile, onSave }: { profile: RoomProfil
               <span>{skin.name}</span>
             </label>)}
           </div>
+        </fieldset>
+        <fieldset className={styles.skinFieldset}>
+          <legend>กรอบที่นั่ง</legend>
+          <div className={styles.themeOptions}>{seatFrames.map(frame =>
+            <label key={frame.id} className={styles.skinCard}>
+              <input type="radio" name="frame" value={frame.id} checked={(draft.frame ?? "none") === frame.id}
+                onChange={() => set("frame", frame.id === "none" ? undefined : frame.id)}/>
+              <span className={styles.seatFrame} data-frame={frame.id}><PlayerAvatar skin={draft.avatar} small/></span>
+              <span>{frame.name}</span>
+            </label>)}</div>
         </fieldset>
         <fieldset className={styles.skinFieldset}>
           <legend>ธีมโต๊ะ</legend>

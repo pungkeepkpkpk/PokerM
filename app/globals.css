@@ -1008,3 +1008,16 @@ body { background:#edf0fa; }
 }
 
 .dashboard-nav a span { white-space:normal; text-align:center; line-height:1.2; }
+
+[data-chip-theme="signature-ceramic"] {
+  --chip-1-face:#254b41; --chip-1-side:#132c25; --chip-5-face:#75463c; --chip-5-side:#4b281f;
+  --chip-25-face:#1b5d42; --chip-25-side:#0b3928; --chip-100-face:#2c4b69; --chip-100-side:#1b314a;
+  --chip-inlay-color:#f8e9c9; --chip-segment:90deg; --chip-inlay:26deg;
+}
+[data-chip-theme="black-gold"] {
+  --chip-1-face:#202129; --chip-1-side:#0e1017; --chip-5-face:#55284b; --chip-5-side:#281224;
+  --chip-25-face:#204942; --chip-25-side:#0b2823; --chip-100-face:#514119; --chip-100-side:#30240c;
+  --chip-inlay-color:#f6cd68; --chip-segment:45deg; --chip-inlay:9deg;
+  --chip-shape:polygon(16% 0,84% 0,100% 24%,100% 76%,84% 100%,16% 100%,0 76%,0 24%);
+  --chip-border:16%;
+}

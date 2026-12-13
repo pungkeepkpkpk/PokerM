@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { biggestHand, roomStandings, type Receipt } from "../../lib/room-insights";
 import { settle } from "../../lib/ledger.mjs";
+import type { RoomLook } from "./room-look";
 import styles from "./rooms.module.css";
 
 const number = new Intl.NumberFormat("th-TH");
@@ -40,7 +41,7 @@ export function RoomStandings({ receipts }: { receipts: Receipt[] }) {
   </section>;
 }
 
-export function ReceiptCard({ title, receipt }: { title: string; receipt: Receipt }) {
+export function ReceiptCard({ title, receipt, look }: { title: string; receipt: Receipt; look?: RoomLook }) {
   const [status, setStatus] = useState("");
   const best = biggestHand(receipt.history);
   const players = (receipt.players ?? []).map(row => ({ ...row, net: row.stack + row.cashedOut - row.bought }));
@@ -68,12 +69,21 @@ export function ReceiptCard({ title, receipt }: { title: string; receipt: Receip
       const context = canvas.getContext("2d");
       if (!context) throw new Error();
       const gradient = context.createLinearGradient(0, 0, 1080, 1080);
-      gradient.addColorStop(0, "#151e45");
-      gradient.addColorStop(.65, "#313687");
-      gradient.addColorStop(1, "#5b34a6");
+      const signature = look?.felt === "signature";
+      gradient.addColorStop(0, signature ? "#0d261d" : "#151e45");
+      gradient.addColorStop(.65, signature ? "#164f3b" : "#313687");
+      gradient.addColorStop(1, signature ? "#10251e" : "#5b34a6");
       context.fillStyle = gradient;
       context.fillRect(0, 0, 1080, 1080);
-      context.fillStyle = "#b8f599";
+      if (look?.crest) {
+        context.strokeStyle = "#d9b76c";
+        context.lineWidth = 5;
+        context.strokeRect(44, 44, 992, 992);
+        context.fillStyle = "#d9b76c";
+        context.font = "bold 64px sans-serif";
+        context.fillText("M", 920, 155);
+      }
+      context.fillStyle = signature ? "#f3d994" : "#b8f599";
       context.font = "bold 52px sans-serif";
       context.fillText("♠ PokerM", 88, 155);
       labels.forEach((line, index) => {
@@ -99,7 +109,7 @@ export function ReceiptCard({ title, receipt }: { title: string; receipt: Receip
   }
 
   return <div className={styles.receipt}>
-    <div className={styles.shareCard}><strong>♠ PokerM</strong><h3>{labels[0]}</h3>{labels.slice(1).map((label, index) => <p key={index}>{label}</p>)}</div>
+    <div className={styles.shareCard} data-room-look={look?.felt} data-crest={look?.crest || undefined}><strong>♠ PokerM {look?.crest && <span className={styles.roomCrest}>M</span>}</strong><h3>{labels[0]}</h3>{labels.slice(1).map((label, index) => <p key={index}>{label}</p>)}</div>
     <button type="button" onClick={() => void shareImage()}>แชร์ภาพสรุป</button>
     {status && <p role="status">{status}</p>}
     <h3>บัญชีชิปจำลอง</h3>
