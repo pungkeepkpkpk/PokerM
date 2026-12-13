@@ -297,3 +297,6 @@
   .shell[data-your-turn] .simulation { display:none; }
   .shell[data-your-turn] .hero h1 { font-size:1.15rem; }
 }
+
+.shell .headerControl { display:inline-flex; align-items:center; justify-content:center; gap:6px; min-width:44px; }
+.shell .panel[hidden] { display:none; }

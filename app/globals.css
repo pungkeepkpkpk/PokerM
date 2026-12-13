@@ -993,3 +993,16 @@ body { background:#edf0fa; }
     radial-gradient(ellipse,var(--chip-face) 0 var(--chip-inner-size,57%),transparent calc(var(--chip-inner-size,57%) + 4%)),
     repeating-conic-gradient(from 10deg,var(--chip-inlay-color,#f2f5ef) 0deg var(--chip-inlay,16deg),var(--chip-face) var(--chip-inlay,16deg) var(--chip-segment,60deg));
 }
+
+.dashboard-welcome .ledger-entry .game-construction {
+  position:relative; overflow:hidden; cursor:default; background:#fffbef; color:#523d1f; border-color:#e8d8ae;
+}
+.dashboard-welcome .ledger-entry .game-construction:hover { background:#fffbef; box-shadow:none; }
+.game-construction::after {
+  content:""; position:absolute; inset:auto 0 0; height:5px;
+  background:repeating-linear-gradient(135deg,#77551d 0 6px,#f5c652 6px 12px);
+}
+.game-construction-icon {
+  display:grid; place-items:center; flex:none; width:34px; aspect-ratio:1; color:#5a401c;
+  background:#f8dda0; border-radius:9px;
+}

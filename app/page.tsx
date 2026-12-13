@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import { ChartNoAxesColumnIncreasing, Check, CircleAlert, History, LayoutGrid, Link2, LoaderCircle, LogIn, LogOut, Plus, Radio, ReceiptText, RotateCcw, Settings2, Trash2, Spade, Users, Wallet, X } from "lucide-react";
+import { ChartNoAxesColumnIncreasing, Check, CircleAlert, Construction, History, LayoutGrid, Link2, LoaderCircle, LogIn, LogOut, Plus, Radio, ReceiptText, RotateCcw, Settings2, Trash2, Spade, Users, Wallet, X } from "lucide-react";
 import { adjustAmount, amountToCents, nextRoundNumber, settle } from "../lib/ledger.mjs";
 import { ApiError, ledgerRequest, money, signed, tone } from "../lib/ledger-client";
 import { MAX_MOVES, type Move } from "../lib/live-round";
@@ -583,13 +583,19 @@ export default function LedgerPage() {
           {!setupActive&&!loginOpen&&!seatInvite&&!pokerEntry&&!universalEntry&&<>
             <h2>Poker</h2>
             <div className="role-options ledger-entry">
-              <a className="role-option ledger-primary" href="/rooms?mode=create"><Plus aria-hidden="true"/><span><strong>สร้างโต๊ะ</strong></span></a>
-              <a className="role-option" href="/rooms?mode=join"><Spade aria-hidden="true"/><span><strong>เข้าร่วมด้วยรหัส</strong></span></a>
-              <a className="role-option" href="/rooms?mode=watch"><Radio aria-hidden="true"/><span><strong>ดูโต๊ะสด</strong></span></a>
+              <a className="role-option ledger-primary" href="/rooms?mode=create"><Plus aria-hidden="true"/><span><strong>Create Table</strong></span></a>
+              <a className="role-option" href="/rooms?mode=join"><Spade aria-hidden="true"/><span><strong>Join Table</strong></span></a>
+              <a className="role-option" href="/rooms?mode=watch"><Radio aria-hidden="true"/><span><strong>Spectator</strong></span></a>
             </div>
             <section className="home-other-games">
-              <h2>เกมอื่น ๆ</h2>
-              <div className="role-options ledger-entry"><a className="role-option" href="/games?view=other"><LayoutGrid aria-hidden="true"/><span><strong>เลือกเกมอื่น</strong></span></a></div>
+              <h2>Other Games</h2>
+              <div className="role-options ledger-entry">
+                <a className="role-option" href="/?game=universal"><LayoutGrid aria-hidden="true"/><span><strong>Universal Game</strong></span></a>
+                <div className="role-option game-construction">
+                  <span className="game-construction-icon" aria-hidden="true"><Construction/></span>
+                  <strong>New game under construction</strong>
+                </div>
+              </div>
             </section>
           </>}
           {universalEntry&&!seatInvite&&!pokerEntry&&<a className="game-back" href="/games"><LayoutGrid aria-hidden="true"/> เลือกเกมอื่น</a>}

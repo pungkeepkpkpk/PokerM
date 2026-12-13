@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import qrcode from "qrcode-generator";
+import { BookOpen, Moon, Sun } from "lucide-react";
 import BottomNavigation from "../bottom-navigation";
 import { BlindClock, ReceiptCard, RoomStandings } from "./room-insights";
 import type { Balance, Hand, Receipt } from "../../lib/room-insights";
@@ -430,19 +431,21 @@ export default function RoomsPage() {
     <header className={styles.header}>
       <a className={styles.brand} href="/"><span>♠ Poker<span className="brand-gold">M</span></span></a>
       <div className={styles.buttons}>
-        <button type="button" aria-label="วิธีเล่นและคำศัพท์" aria-expanded={guide} onClick={() => setGuide(value => !value)}>?</button>
-        <button type="button" aria-label={dark ? "เปิดโหมดสว่าง" : "เปิดโหมดมืด"} onClick={() => {
+        <button type="button" className={styles.headerControl} aria-expanded={guide} aria-controls="poker-guide" onClick={() => setGuide(value => !value)}>
+          <BookOpen aria-hidden="true" size={17}/> คู่มือ Poker
+        </button>
+        <button type="button" className={styles.headerControl} aria-label={dark ? "เปิดโหมดสว่าง" : "เปิดโหมดมืด"} onClick={() => {
           setDark(!dark);
           try { localStorage.setItem("pokerm-room-theme", dark ? "light" : "dark"); } catch {}
-        }}>{dark ? "☀" : "☾"}</button>
+        }}>{dark ? <Sun aria-hidden="true" size={19}/> : <Moon aria-hidden="true" size={19}/>}</button>
         {activeRoom && <span className={styles.role}>{activeRoom.role === "Spectator" ? "ผู้ชม" : activeRoom.role}</span>}
         <a className={styles.secondaryLink} href="/games">เลือกเกม</a>
         {mode !== "join" && <a className={styles.secondaryLink} href="/rooms?mode=login">{owner?.signedIn ? (avatars[profile.avatar] ?? "♠") + " บัญชี" : "ล็อกอิน"}</a>}
       </div>
     </header>
     {!["login","cosmetics","create","stats"].includes(mode) && route.page !== "stats" && <p className={styles.simulation}>ใช้ชิปจำลองเท่านั้น • ไม่มีเงินจริงในระบบ</p>}
-    {guide && <section className={styles.panel}>
-      <h2>เริ่มเล่นกับเพื่อน</h2>
+    <section id="poker-guide" className={styles.panel} hidden={!guide}>
+      <h2>คู่มือการเล่น Poker</h2>
       <p>Host สร้างโต๊ะแล้วแชร์รหัสหรือ QR เพื่อนใช้ชื่อเล่นเข้าที่นั่ง จากนั้น Host เริ่มมือแรกและแจกไพ่จริง</p>
       <dl className={styles.glossary}>
         <dt>Blind</dt><dd>ชิปบังคับที่สองตำแหน่งลงก่อนเริ่มมือ (SB และ BB)</dd>
@@ -450,7 +453,7 @@ export default function RoomsPage() {
         <dt>Side pot</dt><dd>กองชิปแยกเมื่อมีคน All-in ผู้ที่สมทบในกองนั้นเท่านั้นจึงชนะกองนั้นได้</dd>
       </dl>
       <button type="button" onClick={() => { setGuide(false); try { localStorage.setItem("pokerm-room-guide", "1"); } catch {} }}>เข้าใจแล้ว</button>
-    </section>}
+    </section>
     {confirmation && <ConfirmAction title={confirmation.title} description={confirmation.description} label="ยืนยัน" danger={confirmation.action.op !== "act"}
       onCancel={() => setConfirmation(null)} onConfirm={() => { setConfirmation(null); void submit(confirmation.action, confirmation.action.op === "act" && confirmation.action.turnToken ? undefined : confirmation.revision); }} />}
     {!showDock && mode !== "join" && error && <p className={styles.feedback} data-kind="error" role="alert">⚠ {error}</p>}
