@@ -241,7 +241,14 @@ export default function LedgerPage() {
   function receive(current:AppData, initialize=false) {
     setState(current);
     if (current.data&&initialize) {
-      setDraft(nextDraft(current.data.rounds));
+      let saved: Draft | null = null;
+      try {
+        const local = JSON.parse(sessionStorage.getItem("pokerm-ledger-draft") ?? "null");
+        if (local?.owner === current.username && local.draft?.dirty &&
+          (!local.draft.id || current.data.rounds.some(round => round.id === local.draft.id)) &&
+          !current.data.rounds.some(round => round.id === local.draft.draftId && round.id !== local.draft.id)) saved = local.draft;
+      } catch {}
+      setDraft(saved ?? nextDraft(current.data.rounds));
       setStepDraft(String(current.data.step/100));
       setTab("round");
     }
@@ -289,6 +296,14 @@ export default function LedgerPage() {
   },[state?.mode,choosingRole]);
 
   const sortedPlayers=useMemo(()=>[...(state?.data?.players??[])].sort((a,b)=>a.name.localeCompare(b.name,"en")),[state?.data?.players]);
+  useEffect(() => {
+    if (state?.mode !== "admin" || !state.username) return;
+    try {
+      if (draft.dirty) sessionStorage.setItem("pokerm-ledger-draft", JSON.stringify({ owner: state.username, draft }));
+      else if (draft.draftId || draft.id) sessionStorage.removeItem("pokerm-ledger-draft");
+    } catch {}
+  }, [draft, state?.mode, state?.username]);
+
   const draftValues=draft.entries.map(e=>amountToCents(e.amount));
   const roundTotal=draftValues.reduce<number>((sum,v)=>sum+(v??0),0);
   const incomplete=draftValues.some(value=>value===null);
@@ -333,6 +348,7 @@ export default function LedgerPage() {
       const result=await request({revision:state?.revision,...action});
       if (action.action==="logout") {
         receive(await request());setTab("stats");setDraft(empty);setSaveStatus(null);
+        try { sessionStorage.removeItem("pokerm-ledger-draft"); } catch {}
         setChoosingRole(true);setLoginOpen(false);
       } else {
         receive(result,action.action==="setup"||action.action==="login");
@@ -345,7 +361,7 @@ export default function LedgerPage() {
       if (action.action==="viewer") {
         const destination=pokerPageEntry==="pokerSettings"?"poker":pokerPageEntry;
         navigateTab(destination??(seatInvite||pokerEntry?"poker":"stats"));
-        setDraft(empty);setSaveStatus(null);
+        setSaveStatus(null);
       }
       if (action.action==="rotateViewer") {
         setRotationPending(false);
@@ -517,7 +533,7 @@ export default function LedgerPage() {
     <header className="topbar">
       <div className="top-inner">
         <button className="brand" onClick={()=>navigateTab(state?.mode==="admin"?"round":"stats")}>
-          <span className="brand-icon" aria-hidden="true">♠</span><span>PokerM</span>
+          <span className="brand-icon" aria-hidden="true">♠</span><span>Poker<span className="brand-gold">M</span></span>
         </button>
         {home&&!seatInvite&&!pokerEntry&&<a className="outline sign ledger-login" href="/rooms?mode=login"><LogIn aria-hidden="true"/><span>ล็อกอิน</span></a>}
         {!home&&state?.mode==="admin" ? <button className="outline sign" onClick={()=>void perform({action:"logout"})} disabled={busy||saving}><LogOut aria-hidden="true"/><span>ออกจากระบบ</span></button>
@@ -540,21 +556,25 @@ export default function LedgerPage() {
             <div className="pokerm-chip pokerm-chip-violet"><span>25</span></div>
             <div className="pokerm-chip pokerm-chip-lime"><span>100</span></div>
           </div>
-          <h1>PokerM</h1>
-          <p>เปิดโต๊ะ ชวนเพื่อน แล้วเล่นด้วยชิปจำลอง</p>
+          <h1>Poker<span className="brand-gold">M</span></h1>
+          <p>ไพ่ชุดเดียว เล่นได้ทุกเกมบน PokerM</p>
         </div>
         <div className="welcome-form">
           {!setupActive&&!loginOpen&&!seatInvite&&!pokerEntry&&!universalEntry&&<>
-            <h2>จะเล่นอะไรดี?</h2>
+            <h2>Poker</h2>
             <div className="role-options ledger-entry">
               <a className="role-option ledger-primary" href="/rooms?mode=create"><Plus aria-hidden="true"/><span><strong>สร้างโต๊ะ</strong><small>ตั้งโต๊ะและเชิญเพื่อนด้วย QR</small></span></a>
               <a className="role-option" href="/rooms?mode=join"><Spade aria-hidden="true"/><span><strong>เข้าร่วมด้วยรหัส</strong><small>ใช้รหัสห้อง 6 ตัว เข้าด้วยบัญชีหรือ Guest</small></span></a>
               <a className="role-option ledger-practice" href="/practice"><Spade aria-hidden="true"/><span><strong>ลองเดินมือคนเดียว</strong><small>ฝึก Call, Check และ Fold ด้วยชิปจำลอง</small></span></a>
-              <a className="role-option" href="/games"><LayoutGrid aria-hidden="true"/><span><strong>เลือกเกม</strong><small>Universal Game และ Poker</small></span></a>
+              <a className="role-option" href="/rooms?mode=watch"><Radio aria-hidden="true"/><span><strong>ดูโต๊ะสด</strong><small>เข้าชมโต๊ะที่ Host เปิดให้ดูด้วยรหัสห้อง</small></span></a>
             </div>
+            <section className="home-other-games">
+              <h2>เกมอื่น ๆ</h2>
+              <div className="role-options ledger-entry"><a className="role-option" href="/games?view=other"><LayoutGrid aria-hidden="true"/><span><strong>เลือกเกมอื่น</strong><small>เปิด Universal Game และดูเกมที่มีให้เลือก</small></span></a></div>
+            </section>
           </>}
           {universalEntry&&!seatInvite&&!pokerEntry&&<a className="game-back" href="/games"><LayoutGrid aria-hidden="true"/> เลือกเกมอื่น</a>}
-          <details className="ledger-legacy" open={universalEntry||setupActive||loginOpen||Boolean(seatInvite||pokerEntry)}><summary>{universalEntry?"Universal Game":"เปิดโหมดจดยอดและดูสดเดิม"}</summary>
+          {(universalEntry||setupActive||loginOpen||seatInvite||pokerEntry||sharedKey)&&<details className="ledger-legacy" open><summary>{universalEntry?"Universal Game":"เปิดโหมดจดยอดและดูสดเดิม"}</summary>
           <h2>{setupActive?"สร้างบัญชีแอดมิน":loginOpen?"เข้าสู่ระบบแอดมิน":"เลือกวิธีเข้าใช้งาน"}</h2>
           {setupActive||loginOpen ? <>
             <form onSubmit={submitAccount} className="account-form">
@@ -568,13 +588,13 @@ export default function LedgerPage() {
             <button className="role-option" disabled={busy} onClick={chooseAdmin}><LogIn aria-hidden="true"/><span><strong>แอดมิน</strong><small>เข้าสู่ระบบเพื่อจดและแก้ยอด</small></span></button>
 
           </div>}
-          </details>
+          </details>}
         </div>
       </section>}
       {!home&&state&&state.mode!=="guest"&&<div className="game-navigation" data-game={pokerSelected?"poker":"universal"}>
         <nav className="game-choices" aria-label="เลือกเกม">
           <button aria-pressed={!pokerSelected} disabled={busy||saving} onClick={()=>{if(pokerSelected)navigateTab(isHost?"round":"live");}}><LayoutGrid aria-hidden="true"/>Universal Game</button>
-          <button aria-pressed={pokerSelected} disabled={busy||saving} onClick={()=>{if(!pokerSelected)navigateTab("poker");}}><Spade aria-hidden="true"/>Poker</button>
+          <button aria-pressed={pokerSelected} disabled={busy||saving} onClick={()=>{if(!pokerSelected)navigateTab("poker");}}><Spade aria-hidden="true"/>Poker โต๊ะเดิม</button>
         </nav>
         <nav className="game-pages" aria-label={pokerSelected?"Poker pages":"เมนู Universal Game"}>
           {gamePages.map(({id,label,Icon})=><button key={id} aria-current={tab===id?"page":undefined} disabled={busy||saving} onClick={()=>navigateTab(id)}><Icon aria-hidden="true"/>{label}</button>)}

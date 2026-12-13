@@ -22,12 +22,13 @@ const games = [
   },
 ];
 
-export default function GamesPage() {
+export default async function GamesPage({searchParams}: {searchParams: Promise<{view?: string}>}) {
+  const other = (await searchParams).view === "other";
   return <>
     <header className="topbar">
       <div className="top-inner">
         <a className="brand game-brand" href="/">
-          <span className="brand-icon" aria-hidden="true">♠</span><span>PokerM</span>
+          <span className="brand-icon" aria-hidden="true">♠</span><span>Poker<span className="brand-gold">M</span></span>
         </a>
         <a className="outline sign ledger-login" href="/rooms?mode=login">ล็อกอิน</a>
       </div>
@@ -35,10 +36,10 @@ export default function GamesPage() {
     <main className="shell game-catalog dashboard-safe">
       <a className="game-back" href="/"><ArrowLeft aria-hidden="true"/> หน้าแรก</a>
       <section className="welcome-cover game-catalog-heading">
-        <h1>เลือกเกม</h1>
+        <h1>{other ? "เลือกเกมอื่น" : "เลือกเกม"}</h1>
       </section>
       <ul className="game-catalog-grid">
-        {games.map(({ id, name, description, href, Icon, details }) => <li key={id}>
+        {games.filter(game => !other || game.id !== "poker").map(({ id, name, description, href, Icon, details }) => <li key={id}>
           <a className="game-catalog-card" data-game={id} href={href}>
             <span className="game-catalog-icon"><Icon aria-hidden="true"/></span>
             <span><strong>{name}</strong><small>{details && <b>{details} · </b>}{description}</small></span>

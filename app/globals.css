@@ -949,3 +949,20 @@ body { background:#edf0fa; }
   .dashboard-welcome .ledger-entry .role-option { min-height:63px; }
 }
 @media(prefers-reduced-motion:reduce) { .dashboard-welcome .role-option { transition:none; } }
+
+.brand-gold { color:#9a6610; font-weight:900; }
+.welcome-cover .brand-gold, .poker-workspace header .brand-gold { color:#f8d173; }
+.home-other-games { margin-top:18px; padding-top:15px; border-top:1px solid #8299b355; }
+.home-other-games h2 { margin-bottom:10px; }
+
+/* The table, studio preview and option cards use the same denomination palettes. */
+[data-chip-theme="classic"] { --chip-1-face:#414756; --chip-1-side:#242a37; --chip-5-face:#bb394d; --chip-5-side:#841f34; --chip-25-face:#137754; --chip-25-side:#07523a; --chip-100-face:#224d9a; --chip-100-side:#16316a; }
+[data-chip-theme="contrast"] { --chip-1-face:#242b3a; --chip-1-side:#131925; --chip-5-face:#813abd; --chip-5-side:#56228a; --chip-25-face:#11652f; --chip-25-side:#063b1a; --chip-100-face:#906400; --chip-100-side:#594000; }
+[data-chip-theme="songkran"] { --chip-1-face:#244b91; --chip-1-side:#15315f; --chip-5-face:#086b96; --chip-5-side:#064365; --chip-25-face:#1b7665; --chip-25-side:#124c43; --chip-100-face:#7449a6; --chip-100-side:#4d2c78; }
+[data-chip-theme="lantern"] { --chip-1-face:#352b57; --chip-1-side:#211935; --chip-5-face:#99355f; --chip-5-side:#60223d; --chip-25-face:#77501e; --chip-25-side:#4a3119; --chip-100-face:#17675a; --chip-100-side:#0b463e; }
+[data-chip-theme="winter"] { --chip-1-face:#283b6c; --chip-1-side:#172446; --chip-5-face:#6b4f95; --chip-5-side:#493265; --chip-25-face:#156a77; --chip-25-side:#10454e; --chip-100-face:#235f91; --chip-100-side:#163d63; }
+[data-chip-theme="newyear"] { --chip-1-face:#242842; --chip-1-side:#14192b; --chip-5-face:#883d5c; --chip-5-side:#56263c; --chip-25-face:#1a674c; --chip-25-side:#104732; --chip-100-face:#866016; --chip-100-side:#58400e; }
+.poker-value-stack[data-value="1"] { --chip-face:var(--chip-1-face,#414756); --chip-side:var(--chip-1-side,#242a37); }
+.poker-value-stack[data-value="5"] { --chip-face:var(--chip-5-face,#bb394d); --chip-side:var(--chip-5-side,#841f34); }
+.poker-value-stack[data-value="25"] { --chip-face:var(--chip-25-face,#137754); --chip-side:var(--chip-25-side,#07523a); }
+.poker-value-stack[data-value="100"] { --chip-face:var(--chip-100-face,#224d9a); --chip-side:var(--chip-100-side,#16316a); }

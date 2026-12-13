@@ -1,26 +1,24 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useState, type CSSProperties, type FormEvent } from "react";
 import { PokerChipStacks } from "../poker-table-visuals";
 import styles from "./rooms.module.css";
 
 export type RoomProfile = { sound: boolean; table: string; chips: string; avatar: string };
-const skins = [
-  { id: "spade", suit: "♠", name: "โพดำ" },
-  { id: "heart", suit: "♥", name: "โพแดง" },
-  { id: "club", suit: "♣", name: "ดอกจิก" },
-  { id: "diamond", suit: "♦", name: "ข้าวหลามตัด" },
-];
+import { avatarCatalog, tableCatalog, chipCatalog } from "../../lib/room-profile.mjs";
 
 export function PlayerAvatar({ skin, small = false }: { skin: string; small?: boolean }) {
-  const avatar = skins.find(item => item.id === skin) ?? skins[0];
-  return <span className={styles.playerAvatar} data-skin={avatar.id} data-small={small || undefined} aria-hidden="true">
+  const avatar = avatarCatalog.find(item => item.id === skin) ?? avatarCatalog[0];
+  const [color, shadow, face] = avatar.palette;
+  return <span className={styles.playerAvatar} data-skin={avatar.id} data-small={small || undefined} aria-hidden="true"
+    style={{ "--skin": color, "--shadow": shadow, "--face": face } as CSSProperties}>
     <span className={styles.avatarFace}><span className={styles.avatarEyes}/><span className={styles.avatarSuit}>{avatar.suit}</span></span>
   </span>;
 }
 
 export default function ProfileStudio({ profile, onSave }: { profile: RoomProfile; onSave: (value: RoomProfile) => Promise<void> }) {
   const [draft, setDraft] = useState(profile);
+  const [seasonal, setSeasonal] = useState(false);
   const [saving, setSaving] = useState(false);
   const changed = Object.keys(profile).some(key => profile[key as keyof RoomProfile] !== draft[key as keyof RoomProfile]);
   const set = <K extends keyof RoomProfile>(key: K, value: RoomProfile[K]) => setDraft(current => ({ ...current, [key]: value }));
@@ -35,30 +33,43 @@ export default function ProfileStudio({ profile, onSave }: { profile: RoomProfil
       <div className={styles.studioPreview} data-table-theme={draft.table} data-chip-theme={draft.chips}>
         <div className={styles.previewFelt}>
           <PlayerAvatar skin={draft.avatar}/>
-          <PokerChipStacks amount={136}/>
+          <PokerChipStacks amount={131}/>
         </div>
         <p>ตัวอย่างบนโต๊ะ</p>
       </div>
       <div className={styles.studioControls}>
         <fieldset className={styles.skinFieldset}>
           <legend>สกินผู้เล่น</legend>
+          <div className={styles.skinFilters} role="group" aria-label="คอลเลกชันสกิน">
+            <button type="button" aria-pressed={!seasonal} onClick={() => setSeasonal(false)}>คอลเลกชันหลัก</button>
+            <button type="button" aria-pressed={seasonal} onClick={() => setSeasonal(true)}>เทศกาล</button>
+          </div>
           <div className={styles.skinOptions}>
-            {skins.map(skin => <label key={skin.id} className={styles.skinCard}>
+            {avatarCatalog.filter(skin => Boolean(skin.seasonal) === seasonal).map(skin => <label key={skin.id} className={styles.skinCard}>
               <input type="radio" name="avatar" value={skin.id} checked={draft.avatar === skin.id} onChange={() => set("avatar", skin.id)}/>
               <PlayerAvatar skin={skin.id} small/>
               <span>{skin.name}</span>
             </label>)}
           </div>
         </fieldset>
-        <div className={styles.fields}>
-          <label>ธีมโต๊ะ<select name="table" value={draft.table} onChange={event => set("table", event.currentTarget.value)}>
-            <option value="classic">เขียวคลาสสิก</option><option value="midnight">น้ำเงินเข้ม</option><option value="wine">แดงไวน์</option>
-          </select></label>
-          <label>ธีมชิป<select name="chips" value={draft.chips} onChange={event => set("chips", event.currentTarget.value)}>
-            <option value="classic">คลาสสิก</option><option value="contrast">สีตัดชัด</option>
-          </select></label>
-        </div>
-
+        <fieldset className={styles.skinFieldset}>
+          <legend>ธีมโต๊ะ</legend>
+          <div className={styles.themeOptions}>{tableCatalog.map(theme =>
+            <label key={theme.id} className={styles.skinCard}>
+              <input type="radio" name="table" checked={draft.table === theme.id} onChange={() => set("table", theme.id)}/>
+              <span className={styles.tableSwatch} style={{ background: `radial-gradient(ellipse at top,${theme.colors[0]},${theme.colors[1]})` }} aria-hidden="true"/>
+              <span>{theme.name}</span>
+            </label>)}</div>
+        </fieldset>
+        <fieldset className={styles.skinFieldset}>
+          <legend>ธีมชิป</legend>
+          <div className={styles.themeOptions}>{chipCatalog.map(theme =>
+            <label key={theme.id} className={`${styles.skinCard} ${styles.chipPreview}`} data-chip-theme={theme.id}>
+              <input type="radio" name="chips" checked={draft.chips === theme.id} onChange={() => set("chips", theme.id)}/>
+              <PokerChipStacks amount={131}/>
+              <span>{theme.name}</span>
+            </label>)}</div>
+        </fieldset>
         <button className={styles.primary} disabled={!changed || saving}>{saving ? "กำลังบันทึก…" : "บันทึกการตั้งค่า"}</button>
       </div>
     </div>

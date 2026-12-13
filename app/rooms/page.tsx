@@ -19,18 +19,18 @@ type Options = { stack: number; sb: number; bb: number };
 type Seat = { name: string; stack: number; total: number; bet: number; in: boolean; fold: boolean; sittingOut?: boolean; chipAdjustment?: number; netCents?: number; lastMove?: string; lastAction?: string };
 type Game = { phase: string; hand: number; turn: number | null; seats: Seat[]; button: number; small?: number; big?: number; result?: string; paused?: boolean; sb?: number; bb?: number };
 type Room = {
-  id: string; revision: number; title: string; role: "Host" | "Player"; options: Options; invite?: string; seat?: string; members: string[];
+  id: string; revision: number; title: string; role: "Host" | "Player" | "Spectator"; options: Options; invite?: string; seat?: string; members: string[];
   needsOwnerLink: boolean; dealerDue?: number; game: Game | null; actions: { due: number; min: number; max: number; raise: boolean } | null; you: number; street?: string;
   pots: { amount: number; eligible: number[]; refund: number | null }[];
   canViewStats: boolean; history: Hand[]; balances: Balance[];
   receipts: { id: string; receipt: Receipt }[];
   clock?: { minutes: number; startedAt?: number; elapsed?: number }; canUndo?: boolean;
   turnToken?: string; entry?: "open" | "approval" | "locked"; pending?: { id: string; name: string }[];
-  recoveryCode?: string;
+  recoveryCode?: string; watchingEnabled?: boolean;
 };
 type Page = "table" | "dealer" | "stats";
-type Location = { recover?: boolean; table: string; page: Page; mode?: string; invite?: string };
-type JoinRequest = { table: string; id: string; invite: string; context: string; name: string; status: "pending" | "rejected" | "unavailable" };
+type Location = { invalidInvite?: boolean; recover?: boolean; table: string; page: Page; mode?: string; invite?: string };
+type JoinRequest = { table: string; id: string; invite: string; context: string; name: string; status: "pending" | "approved" | "rejected" | "unavailable" };
 const joinRequestKey = "pokerm-join-request";
 const joinOutcome = {
   rejected: "Host ปฏิเสธคำขอแล้ว คุณเลือกส่งคำขอใหม่ได้",
@@ -38,12 +38,12 @@ const joinOutcome = {
 };
 
 function restoreJoinRequest(route: Location): JoinRequest | null {
-  if (route.table || route.recover || (route.mode && route.mode !== "join")) return null;
+  if (route.table || route.invalidInvite || route.recover || (route.mode && route.mode !== "join")) return null;
   try {
     const saved = JSON.parse(sessionStorage.getItem(joinRequestKey) ?? "null") as JoinRequest | null;
     if (saved && (route.invite ?? "").toLowerCase() === saved.context
       && /^[a-f0-9]{32}$/.test(saved.table) && /^[a-f0-9]{32}$/.test(saved.id)
-      && ["pending", "rejected", "unavailable"].includes(saved.status)) return saved;
+      && ["pending", "approved", "rejected", "unavailable"].includes(saved.status)) return saved;
   } catch {}
   return null;
 }
@@ -58,9 +58,9 @@ function readLocation(): Location {
   const mode = url.searchParams.get("mode") ?? "";
   const linked = new URLSearchParams(url.hash.slice(1)).get("join") ?? "";
   const valid = /^(?:[a-z][0-9][a-z][0-9][a-z][0-9]|[a-f0-9]{32})$/i.test(linked) ? linked : "";
-  if (valid) sessionStorage.setItem("circle-invite", valid);
-  return { recover: url.searchParams.get("recover") === "1", table: url.searchParams.get("table") ?? "", page: page === "dealer" || page === "stats" ? page : "table", mode,
-    invite: mode === "join" ? valid || sessionStorage.getItem("circle-invite") || "" : "" };
+
+  return { invalidInvite: Boolean(linked && !valid), recover: url.searchParams.get("recover") === "1", table: url.searchParams.get("table") ?? "", page: page === "dealer" || page === "stats" ? page : "table", mode,
+    invite: mode === "join" || mode === "watch" ? valid : "" };
 }
 
 class RoomRequestError extends Error {
@@ -130,7 +130,33 @@ export default function RoomsPage() {
   const [winners, setWinners] = useState<Record<number, string[]>>({});
   const [confirmation, setConfirmation] = useState<{ title: string; description: string; action: Record<string, unknown>; revision: number } | null>(null);
   const lock = useRef(false);
-  const createId = useRef("");
+  const createId = useRef<{ fingerprint: string; id: string } | null>(null);
+
+  useEffect(() => {
+    if (!pendingApproval) return;
+    const controller = new AbortController();
+    let checking = false;
+    async function check() {
+      if (document.hidden || !pendingApproval || lock.current || checking) return;
+      checking = true;
+      try {
+        const result = await request<{ status: JoinRequest["status"] }>("", {
+          op: "joinStatus", table: pendingApproval.table, id: pendingApproval.id,
+        }, controller.signal);
+        if (!controller.signal.aborted && !lock.current && ["approved", "rejected", "unavailable"].includes(result.status)) {
+          saveJoinRequest({ ...pendingApproval, status: result.status });
+        }
+      } catch {} finally { checking = false; }
+    }
+    const timer = window.setInterval(check, 3000);
+    document.addEventListener("visibilitychange", check);
+    void check();
+    return () => {
+      controller.abort();
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", check);
+    };
+  }, [pendingApproval]);
 
   useEffect(() => {
     const read = () => {
@@ -235,9 +261,7 @@ export default function RoomsPage() {
       if (action.op === "joinStatus") {
         const data = await request<{ status: string; id?: string }>("", action);
         if (data.status === "approved" && data.id) {
-          saveJoinRequest(null);
-          sessionStorage.removeItem("circle-invite");
-          go(data.id);
+          if (pendingApproval) saveJoinRequest({ ...pendingApproval, status: "approved" });
         } else if (data.status === "pending") {
           setNotice("คำขอยังรอ Host อนุมัติ");
         } else {
@@ -246,20 +270,29 @@ export default function RoomsPage() {
             status: data.status === "rejected" ? "rejected" : "unavailable",
           });
         }
-      } else if (action.op === "create" || action.op === "join" || action.op === "recoverMember") {
-        if (action.op !== "create") await request("", { op: "session" });
-        if (action.op === "create" && !createId.current) createId.current = crypto.randomUUID();
-        const data = await request<{ id?: string; pending?: { table: string; id: string } }>("", { ...action, requestId: createId.current });
+      } else if (action.op === "create" || action.op === "join" || action.op === "recoverMember" || action.op === "watch") {
+        if (action.op === "join" || action.op === "recoverMember") await request("", { op: "session" });
+        if (action.op === "create") {
+          const fingerprint = JSON.stringify(action);
+          try { createId.current ??= JSON.parse(sessionStorage.getItem("pokerm-create-attempt") ?? "null"); } catch {}
+          if (createId.current?.fingerprint !== fingerprint) createId.current = { fingerprint, id: crypto.randomUUID() };
+          try { sessionStorage.setItem("pokerm-create-attempt", JSON.stringify(createId.current)); } catch {}
+        }
+        const data = await request<{ id?: string; pending?: { table: string; id: string } }>("", {
+          ...action, requestId: action.op === "create" ? createId.current?.id : undefined,
+        });
         if (data.pending) {
           saveJoinRequest({ ...data.pending, status: "pending",
             invite: String(action.invite).toLowerCase(), context: (route.invite ?? "").toLowerCase(), name: String(action.name) });
           return;
         }
         if (!data.id) throw new Error("เข้าโต๊ะไม่สำเร็จ");
-        createId.current = "";
+        if (action.op === "create") {
+          createId.current = null;
+          try { sessionStorage.removeItem("pokerm-create-attempt"); } catch {}
+        }
         if (action.op === "join" || action.op === "recoverMember") {
           saveJoinRequest(null);
-          sessionStorage.removeItem("circle-invite");
         }
         go(data.id);
       } else if (room) {
@@ -378,6 +411,11 @@ export default function RoomsPage() {
 
   function join(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (joinRequest?.status === "approved") {
+      saveJoinRequest(null);
+      go(joinRequest.table);
+      return;
+    }
     if (pendingApproval) {
       void submit({ op: "joinStatus", table: pendingApproval.table, id: pendingApproval.id });
       return;
@@ -390,19 +428,19 @@ export default function RoomsPage() {
   return <main className={`${styles.shell} poker-theme poker-workspace ${route.table || mode === "join" ? "" : "dashboard-safe"}`} data-dark={dark || undefined} data-your-turn={yourTurn || undefined} data-table-theme={profile.table} data-chip-theme={profile.chips} lang="th">
     <div className={styles.roomContent}>
     <header className={styles.header}>
-      <a className={styles.brand} href="/">♠ PokerM</a>
+      <a className={styles.brand} href="/"><span>♠ Poker<span className="brand-gold">M</span></span></a>
       <div className={styles.buttons}>
         <button type="button" aria-label="วิธีเล่นและคำศัพท์" aria-expanded={guide} onClick={() => setGuide(value => !value)}>?</button>
         <button type="button" aria-label={dark ? "เปิดโหมดสว่าง" : "เปิดโหมดมืด"} onClick={() => {
           setDark(!dark);
           try { localStorage.setItem("pokerm-room-theme", dark ? "light" : "dark"); } catch {}
         }}>{dark ? "☀" : "☾"}</button>
-        {activeRoom && <span className={styles.role}>{activeRoom.role}</span>}
+        {activeRoom && <span className={styles.role}>{activeRoom.role === "Spectator" ? "ผู้ชม" : activeRoom.role}</span>}
         <a className={styles.secondaryLink} href="/games">เลือกเกม</a>
         {mode !== "join" && <a className={styles.secondaryLink} href="/rooms?mode=login">{owner?.signedIn ? (avatars[profile.avatar] ?? "♠") + " บัญชี" : "ล็อกอิน"}</a>}
       </div>
     </header>
-    <p className={styles.simulation}>ใช้ชิปจำลองเท่านั้น • ไม่มีเงินจริงในระบบ</p>
+    {mode !== "login" && !cosmetics && <p className={styles.simulation}>ใช้ชิปจำลองเท่านั้น • ไม่มีเงินจริงในระบบ</p>}
     {guide && <section className={styles.panel}>
       <h2>เริ่มเล่นกับเพื่อน</h2>
       <p>Host สร้างโต๊ะแล้วแชร์รหัสหรือ QR เพื่อนใช้ชื่อเล่นเข้าที่นั่ง จากนั้น Host เริ่มมือแรกและแจกไพ่จริง</p>
@@ -423,8 +461,8 @@ export default function RoomsPage() {
       {owner?.enabled && !owner.signedIn && hostLogin()}
       <button type="button" onClick={() => go()}>กลับหน้าเข้าโต๊ะ</button>
     </section> : !activeRoom ? <>
-      <section className={`hero ${styles.hero}`}><h1>{mode === "create" ? "สร้างห้อง" : mode === "join" ? "เข้าร่วมห้อง" : mode === "cosmetics" ? "Cosmetics" : statistics ? "สถิติ" : mode === "login" ? "บัญชี PokerM" : "ห้อง Poker"}</h1>
-        <p>{mode === "create" ? "ตั้งค่าชิปเริ่มต้นและ Blind ก่อนส่ง QR ให้ผู้เล่น" : mode === "join" ? "ใช้รหัสจาก Host และชื่อที่เพื่อนรู้จัก" : mode === "cosmetics" ? "ปรับสกิน ธีมโต๊ะ และธีมชิป" : statistics ? "ดูสถิติและประวัติของแต่ละเกม" : mode === "login" ? "จัดการบัญชีและวิธีเข้าสู่ระบบ" : "สร้างโต๊ะหรือเข้าร่วมด้วยชิปจำลอง"}</p>
+      <section className={`hero ${styles.hero}`}><h1>{mode === "create" ? "สร้างห้อง" : mode === "join" ? "เข้าร่วมห้อง" : mode === "watch" ? "ดูโต๊ะสด" : mode === "cosmetics" ? "Cosmetics" : statistics ? "สถิติ" : mode === "login" ? "บัญชี PokerM" : "ห้อง Poker"}</h1>
+        <p>{mode === "create" ? "ตั้งค่าชิปเริ่มต้นและ Blind ก่อนส่ง QR ให้ผู้เล่น" : mode === "watch" ? "ใส่รหัสจาก Host เพื่อดูโต๊ะที่เปิดให้ผู้ชม" : mode === "join" ? "ใช้รหัสจาก Host และชื่อที่เพื่อนรู้จัก" : mode === "cosmetics" ? "ปรับสกิน ธีมโต๊ะ และธีมชิป" : statistics ? "ดูสถิติและประวัติของแต่ละเกม" : mode === "login" ? "จัดการบัญชีและวิธีเข้าสู่ระบบ" : "สร้างโต๊ะหรือเข้าร่วมด้วยชิปจำลอง"}</p>
       </section>
       <div className={styles.grid}>
         {(!mode || mode === "create") && <section className={styles.panel}><h2>{owner?.signedIn ? "ตั้งค่าโต๊ะ" : "ล็อกอินก่อนสร้างห้อง"}</h2>
@@ -440,17 +478,29 @@ export default function RoomsPage() {
             <button className={styles.primary} disabled={busy}>{busy ? "กำลังสร้างโต๊ะ…" : "สร้างโต๊ะ"}</button>
           </form> : owner?.enabled ? hostLogin() : <p role="status">กำลังตรวจสถานะบัญชี…</p>}
         </section>}
+        {mode === "watch" && <section className={styles.panel}>
+          <h2>เข้าชมด้วยรหัส</h2>
+          <form onSubmit={event => {
+            event.preventDefault();
+            void submit({ op: "watch", invite: new FormData(event.currentTarget).get("invite") });
+          }}>
+            <label>รหัสห้อง<input name="invite" defaultValue={route.invite} maxLength={32} required autoCapitalize="characters" /></label>
+            <button className={styles.primary} disabled={busy}>ดูโต๊ะสด</button>
+          </form>
+        </section>}
         {(!mode || mode === "join") && <section className={styles.panel}><h2>{pendingApproval ? "รอ Host อนุมัติ" : owner?.signedIn ? "เข้าด้วยบัญชี" : "เข้าด้วย Guest"}</h2>
           <form onSubmit={join}>
             {mode === "join" && error && <p className={styles.feedback} data-kind="error" role="alert">{error}</p>}
             <div role="status">
               {pendingApproval ? <p className={styles.feedback} data-kind="waiting">{pendingApproval.name} · {notice || "ส่งคำขอแล้ว กดตรวจสถานะเมื่อ Host อนุมัติ"}</p>
+                : joinRequest?.status === "approved" ? <p className={styles.feedback} data-kind="success">Host อนุมัติแล้ว คุณเข้าโต๊ะได้</p>
                 : joinRequest && joinRequest.status !== "pending" ? <p className={styles.feedback} data-kind="error">{joinOutcome[joinRequest.status]}</p> : null}
             </div>
-            <fieldset className={styles.joinFields} hidden={Boolean(pendingApproval)} disabled={Boolean(pendingApproval)}><label>รหัสเชิญ<input key={joinRequest?.invite || route.invite || "manual"} name="invite" defaultValue={joinRequest?.invite || route.invite || ""} autoCapitalize="characters" spellCheck={false} autoComplete="off" required maxLength={32} placeholder="เช่น A1B2C3" /></label>
+            <fieldset className={styles.joinFields} hidden={Boolean(pendingApproval || joinRequest?.status === "approved")} disabled={Boolean(pendingApproval || joinRequest?.status === "approved")}><label>รหัสเชิญ<input key={joinRequest?.invite || route.invite || "manual"} name="invite" defaultValue={joinRequest?.invite || route.invite || ""} autoCapitalize="characters" spellCheck={false} autoComplete="off" required maxLength={32} placeholder="เช่น A1B2C3" /></label>
             <label>ชื่อที่ใช้เล่น<input key={joinRequest?.name || "guest"} name="name" defaultValue={joinRequest?.name || ""} maxLength={30} required /></label></fieldset>
-            <button className={styles.primary} disabled={busy}>{busy ? "กำลังตรวจสิทธิ์…" : pendingApproval ? "ตรวจสถานะคำขอ" : joinRequest?.status === "rejected" ? "ส่งคำขอใหม่" : owner?.signedIn ? "เข้าร่วมโต๊ะ" : "เข้าร่วมแบบ Guest"}</button>
+            <button className={styles.primary} disabled={busy}>{busy ? "กำลังตรวจสิทธิ์…" : pendingApproval ? "ตรวจสถานะคำขอ" : joinRequest?.status === "approved" ? "เข้าโต๊ะ" : joinRequest?.status === "rejected" ? "ส่งคำขอใหม่" : owner?.signedIn ? "เข้าร่วมโต๊ะ" : "เข้าร่วมแบบ Guest"}</button>
           </form>
+          {!joinRequest && <a className={styles.secondaryLink} href={`/rooms?mode=watch${route.invite ? "#join=" + encodeURIComponent(route.invite) : ""}`}>ดูโต๊ะในฐานะผู้ชม</a>}
           <details open={route.recover || undefined}><summary>กู้ที่นั่งเดิม</summary>
             <form onSubmit={event => {
               event.preventDefault();
@@ -477,8 +527,8 @@ export default function RoomsPage() {
         {mode === "login" && <>
           <div className={styles.profileIdentity} data-table-theme={profile.table}>
             <PlayerAvatar skin={profile.avatar}/>
-            <div><strong>โปรไฟล์ PokerM</strong><p>การตั้งค่าของคุณพร้อมใช้บนเครื่องที่ลงชื่อเข้าใช้</p></div>
-            <a className={styles.secondaryLink} href="/rooms?mode=cosmetics">แต่งตัวละครและโต๊ะ</a>
+            <div><strong>ตัวละครของคุณ</strong><p>สกินและธีมที่ใช้กับบัญชีนี้</p></div>
+            <a className={styles.secondaryLink} href="/rooms?mode=cosmetics">ปรับแต่งตัวละครและโต๊ะ</a>
           </div>
           <section className={styles.profileSetting}>
             <h3>การเล่น</h3>
@@ -505,11 +555,11 @@ export default function RoomsPage() {
         <button type="button" className={styles.primary} disabled={busy} onClick={() => go(activeRoom.id)}>กลับโต๊ะเพื่อเริ่มรอบใหม่</button>
       </section>}
       <nav className={styles.nav} aria-label="หน้า Poker">
-        {pages.map(page => <button key={page.id} type="button" aria-current={route.page === page.id ? "page" : undefined} disabled={busy} onClick={() => go(activeRoom.id, page.id)}>{page.label}</button>)}
+        {pages.filter(page => activeRoom.role !== "Spectator" || page.id === "table").map(page => <button key={page.id} type="button" aria-current={route.page === page.id ? "page" : undefined} disabled={busy} onClick={() => go(activeRoom.id, page.id)}>{page.label}</button>)}
       </nav>
       {!!activeRoom.pending?.length && route.page !== "stats" && <a className={styles.secondaryLink} href="#join-requests">คำขอเข้าโต๊ะ ({activeRoom.pending.length})</a>}
       {offline && <p className={styles.error} role="status">กำลังเชื่อมต่อโต๊ะใหม่…</p>}
-      {route.page === "stats" ? !activeRoom.canViewStats ? <AccountPreview stats>
+      {route.page === "stats" && activeRoom.role !== "Spectator" ? !activeRoom.canViewStats ? <AccountPreview stats>
         {owner?.enabled ? hostLogin(true) : <p role="status">กำลังตรวจสถานะบัญชี…</p>}
       </AccountPreview> : <>
         <RoomStandings receipts={activeRoom.receipts.map(entry => entry.receipt)} />
@@ -586,6 +636,8 @@ export default function RoomsPage() {
         </section>}
         {host && <section className={styles.panel}>
           <h2>จัดการโต๊ะ</h2>
+          <label className={styles.soundLabel}><input type="checkbox" checked={Boolean(activeRoom.watchingEnabled)} disabled={unavailable}
+            onChange={event => void submit({ op: "setWatching", enabled: event.currentTarget.checked })}/> ให้ผู้มีรหัสห้องเข้าชมสด</label>
           <div className={styles.accessSettings}>
           <label>รับผู้เล่นใหม่<select value={activeRoom.entry ?? "open"} disabled={unavailable} onChange={event => void submit({ op: "setEntry", entry: event.target.value })}>
             <option value="open">เปิดด้วยรหัส</option><option value="approval">รอ Host อนุมัติ</option><option value="locked">ล็อกโต๊ะ</option>
