@@ -7,7 +7,7 @@ export const metadata: Metadata = { title: "เลือกเกม | PokerM" }
 const games = [
   {
     id: "universal",
-    name: "Universal Game",
+    name: "Universal Game · สมุดยอด",
     description: "จดยอดรายรอบ ดูยอดสุทธิ และสรุปรายการโอนของคนในวง",
     href: "/?game=universal",
     Icon: LayoutGrid,

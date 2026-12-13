@@ -440,7 +440,7 @@ export default function RoomsPage() {
         {mode !== "join" && <a className={styles.secondaryLink} href="/rooms?mode=login">{owner?.signedIn ? (avatars[profile.avatar] ?? "♠") + " บัญชี" : "ล็อกอิน"}</a>}
       </div>
     </header>
-    {mode !== "login" && !cosmetics && <p className={styles.simulation}>ใช้ชิปจำลองเท่านั้น • ไม่มีเงินจริงในระบบ</p>}
+    {!["login","cosmetics","create","stats"].includes(mode) && route.page !== "stats" && <p className={styles.simulation}>ใช้ชิปจำลองเท่านั้น • ไม่มีเงินจริงในระบบ</p>}
     {guide && <section className={styles.panel}>
       <h2>เริ่มเล่นกับเพื่อน</h2>
       <p>Host สร้างโต๊ะแล้วแชร์รหัสหรือ QR เพื่อนใช้ชื่อเล่นเข้าที่นั่ง จากนั้น Host เริ่มมือแรกและแจกไพ่จริง</p>
@@ -462,13 +462,14 @@ export default function RoomsPage() {
       <button type="button" onClick={() => go()}>กลับหน้าเข้าโต๊ะ</button>
     </section> : !activeRoom ? <>
       <section className={`hero ${styles.hero}`}><h1>{mode === "create" ? "สร้างห้อง" : mode === "join" ? "เข้าร่วมห้อง" : mode === "watch" ? "ดูโต๊ะสด" : mode === "cosmetics" ? "Cosmetics" : statistics ? "สถิติ" : mode === "login" ? "บัญชี PokerM" : "ห้อง Poker"}</h1>
-        <p>{mode === "create" ? "ตั้งค่าชิปเริ่มต้นและ Blind ก่อนส่ง QR ให้ผู้เล่น" : mode === "watch" ? "ใส่รหัสจาก Host เพื่อดูโต๊ะที่เปิดให้ผู้ชม" : mode === "join" ? "ใช้รหัสจาก Host และชื่อที่เพื่อนรู้จัก" : mode === "cosmetics" ? "ปรับสกิน ธีมโต๊ะ และธีมชิป" : statistics ? "ดูสถิติและประวัติของแต่ละเกม" : mode === "login" ? "จัดการบัญชีและวิธีเข้าสู่ระบบ" : "สร้างโต๊ะหรือเข้าร่วมด้วยชิปจำลอง"}</p>
+        {!cosmetics && <p>{mode === "create" ? "ตั้งค่าชิปเริ่มต้นและ Blind ก่อนส่ง QR ให้ผู้เล่น" : mode === "watch" ? "ใส่รหัสจาก Host เพื่อดูโต๊ะที่เปิดให้ผู้ชม" : mode === "join" ? "ใช้รหัสจาก Host และชื่อที่เพื่อนรู้จัก" : statistics ? "ดูสถิติและประวัติของแต่ละเกม" : mode === "login" ? "จัดการบัญชีและวิธีเข้าสู่ระบบ" : "สร้างโต๊ะหรือเข้าร่วมด้วยชิปจำลอง"}</p>}
       </section>
-      <div className={styles.grid}>
+      <div className={styles.grid} data-single={Boolean(mode) || undefined}>
         {(!mode || mode === "create") && <section className={styles.panel}><h2>{owner?.signedIn ? "ตั้งค่าโต๊ะ" : "ล็อกอินก่อนสร้างห้อง"}</h2>
           {owner?.signedIn ? <form onSubmit={event => { event.preventDefault(); const data = new FormData(event.currentTarget); void submit({ op: "create", title: data.get("title"), ...optionData(data), blindMinutes: Number(data.get("blindMinutes")), blindGrowth: Number(data.get("blindGrowth")) }); }}>
             <label>ชื่อโต๊ะ<input name="title" maxLength={60} required /></label>
-            <details><summary>ปรับชิปและบลายด์ · 300 Chips, SB 1 / BB 2</summary>
+            <details className={styles.blindSettings}>
+              <summary><span><strong>ชิปและบลายด์</strong><small>300 Chips · SB 1 / BB 2</small></span><span className={styles.disclosure} aria-hidden="true">⌄</span></summary>
               <OptionsFields options={{ stack: 300, sb: 1, bb: 2 }} />
               <label>เพิ่มบลายด์ทุก<select name="blindMinutes" defaultValue="0">
                 <option value="0">ปิด · บลายด์คงที่</option><option value="5">5 นาที</option><option value="10">10 นาที</option><option value="15">15 นาที</option><option value="20">20 นาที</option>
@@ -480,25 +481,27 @@ export default function RoomsPage() {
         </section>}
         {mode === "watch" && <section className={styles.panel}>
           <h2>เข้าชมด้วยรหัส</h2>
+          {route.invalidInvite && <p className={styles.feedback} data-kind="error" role="status">ลิงก์ผู้ชมไม่ถูกต้อง ขอรหัสล่าสุดจาก Host</p>}
           <form onSubmit={event => {
             event.preventDefault();
             void submit({ op: "watch", invite: new FormData(event.currentTarget).get("invite") });
           }}>
-            <label>รหัสห้อง<input name="invite" defaultValue={route.invite} maxLength={32} required autoCapitalize="characters" /></label>
+            <label>รหัสห้อง<input key={route.invite || "watch"} name="invite" defaultValue={route.invite} maxLength={32} required autoCapitalize="characters" /></label>
             <button className={styles.primary} disabled={busy}>ดูโต๊ะสด</button>
           </form>
         </section>}
         {(!mode || mode === "join") && <section className={styles.panel}><h2>{pendingApproval ? "รอ Host อนุมัติ" : owner?.signedIn ? "เข้าด้วยบัญชี" : "เข้าด้วย Guest"}</h2>
           <form onSubmit={join}>
+            {route.invalidInvite && !joinRequest && <p className={styles.feedback} data-kind="error" role="status">ลิงก์เชิญไม่ถูกต้อง กรอกรหัสห้องจาก Host</p>}
             {mode === "join" && error && <p className={styles.feedback} data-kind="error" role="alert">{error}</p>}
             <div role="status">
-              {pendingApproval ? <p className={styles.feedback} data-kind="waiting">{pendingApproval.name} · {notice || "ส่งคำขอแล้ว กดตรวจสถานะเมื่อ Host อนุมัติ"}</p>
+              {pendingApproval ? <p className={styles.feedback} data-kind="waiting">{pendingApproval.name} · {notice || "ส่งคำขอแล้ว หน้านี้จะอัปเดตเมื่อ Host ตอบ"}</p>
                 : joinRequest?.status === "approved" ? <p className={styles.feedback} data-kind="success">Host อนุมัติแล้ว คุณเข้าโต๊ะได้</p>
                 : joinRequest && joinRequest.status !== "pending" ? <p className={styles.feedback} data-kind="error">{joinOutcome[joinRequest.status]}</p> : null}
             </div>
             <fieldset className={styles.joinFields} hidden={Boolean(pendingApproval || joinRequest?.status === "approved")} disabled={Boolean(pendingApproval || joinRequest?.status === "approved")}><label>รหัสเชิญ<input key={joinRequest?.invite || route.invite || "manual"} name="invite" defaultValue={joinRequest?.invite || route.invite || ""} autoCapitalize="characters" spellCheck={false} autoComplete="off" required maxLength={32} placeholder="เช่น A1B2C3" /></label>
             <label>ชื่อที่ใช้เล่น<input key={joinRequest?.name || "guest"} name="name" defaultValue={joinRequest?.name || ""} maxLength={30} required /></label></fieldset>
-            <button className={styles.primary} disabled={busy}>{busy ? "กำลังตรวจสิทธิ์…" : pendingApproval ? "ตรวจสถานะคำขอ" : joinRequest?.status === "approved" ? "เข้าโต๊ะ" : joinRequest?.status === "rejected" ? "ส่งคำขอใหม่" : owner?.signedIn ? "เข้าร่วมโต๊ะ" : "เข้าร่วมแบบ Guest"}</button>
+            <button className={styles.primary} disabled={busy}>{busy ? "กำลังตรวจสิทธิ์…" : pendingApproval ? "ตรวจสถานะตอนนี้" : joinRequest?.status === "approved" ? "เข้าโต๊ะ" : joinRequest?.status === "rejected" ? "ส่งคำขอใหม่" : owner?.signedIn ? "เข้าร่วมโต๊ะ" : "เข้าร่วมแบบ Guest"}</button>
           </form>
           {!joinRequest && <a className={styles.secondaryLink} href={`/rooms?mode=watch${route.invite ? "#join=" + encodeURIComponent(route.invite) : ""}`}>ดูโต๊ะในฐานะผู้ชม</a>}
           <details open={route.recover || undefined}><summary>กู้ที่นั่งเดิม</summary>
@@ -520,7 +523,7 @@ export default function RoomsPage() {
       {(cosmetics || statistics) && !owner?.signedIn && <AccountPreview stats={statistics}>
         {owner?.enabled ? hostLogin(true) : <p role="status">กำลังตรวจสถานะบัญชี…</p>}
       </AccountPreview>}
-      {statistics && owner?.signedIn && <section className={styles.panel}><h2>Universal Game</h2><p>ดูยอดสุทธิและสรุปรายรอบจากหน้าจดยอด</p><a className={styles.secondaryLink} href="/?game=universal">เปิด Universal Game</a></section>}
+      {statistics && owner?.signedIn && <section className={styles.panel}><h2>Universal Game · สมุดยอด</h2><p>สถิติจากสมุดยอดเดิม</p><a className={styles.secondaryLink} href="/?game=universal">เปิด Universal Game</a></section>}
       {owner?.signedIn && mode !== "join" && <section className={styles.panel}>
         <h2>{mode === "cosmetics" ? "สกินและธีม" : mode === "login" ? "บัญชีและการตั้งค่า" : statistics ? "สถิติ Poker" : "โต๊ะของฉัน"}</h2>
         {mode === "cosmetics" && <ProfileStudio profile={profile} onSave={saveProfile}/>}
@@ -546,7 +549,12 @@ export default function RoomsPage() {
             </div>
           </details>
         </>}
-        {mode !== "cosmetics" && mode !== "login" && (owner.tables.length ? <div className={styles.buttons}>{owner.tables.map(table => <button type="button" key={table.id} onClick={() => go(table.id, statistics ? "stats" : "table")}>{table.title}</button>)}</div> : <p>{statistics ? "สร้างหรือเข้าร่วมโต๊ะเพื่อเริ่มดูสถิติ" : "ยังไม่มีโต๊ะในบัญชีนี้"}</p>)}
+        {mode !== "cosmetics" && mode !== "login" && (owner.tables.length ? <ul className={styles.tableCards}>{owner.tables.map(table => <li key={table.id}>
+          <button type="button" onClick={() => go(table.id, statistics ? "stats" : "table")}>
+            <span className={styles.tableCardIcon} aria-hidden="true">{statistics ? "▥" : "♠"}</span>
+            <strong>{table.title}</strong><span className={styles.tableCardArrow} aria-hidden="true">›</span>
+          </button>
+        </li>)}</ul> : <p>{statistics ? "สร้างหรือเข้าร่วมโต๊ะเพื่อเริ่มดูสถิติ" : "ยังไม่มีโต๊ะในบัญชีนี้"}</p>)}
       </section>}
     </> : <>
       <section className={`hero ${styles.hero}`}><h1>{activeRoom.title}</h1><p>SB {game?.sb ?? activeRoom.options.sb} / BB {game?.bb ?? activeRoom.options.bb}</p>{activeRoom.clock && <BlindClock key={activeRoom.id} clock={activeRoom.clock} sound={profile.sound} />}</section>
@@ -673,6 +681,12 @@ export default function RoomsPage() {
                 try { await navigator.clipboard.writeText(activeRoom.invite ?? ""); setNotice("คัดลอกรหัสห้องแล้ว"); }
                 catch { setError("คัดลอกไม่ได้ ใช้รหัสห้องด้านบน"); }
               }}>คัดลอกรหัสเชิญ</button>
+              {activeRoom.watchingEnabled && inviteLink && <button type="button" onClick={async () => {
+                const watchLink = new URL(inviteLink);
+                watchLink.searchParams.set("mode", "watch");
+                try { await navigator.clipboard.writeText(watchLink.href); setNotice("คัดลอกลิงก์ผู้ชมแล้ว"); }
+                catch { setError("คัดลอกลิงก์ผู้ชมไม่ได้ ส่งรหัสห้องจากปุ่มคัดลอกรหัสเชิญแทนได้"); }
+              }}>คัดลอกลิงก์ผู้ชม</button>}
               {!activeRoom.seat && <details><summary>เข้าที่นั่งด้วย</summary><form onSubmit={event => {
                 event.preventDefault(); void submit({ op: "join", invite: activeRoom.invite, name: new FormData(event.currentTarget).get("name") });
               }}><label>ชื่อที่ใช้เล่น<input name="name" maxLength={30} required /></label><button disabled={unavailable}>เข้าที่นั่ง</button></form></details>}
@@ -727,8 +741,8 @@ export default function RoomsPage() {
     </>}
     </div>
     {!route.table && mode !== "join" && <BottomNavigation active={statistics ? "statistics" : mode === "cosmetics" ? "cosmetics" : mode === "login" ? "profile" : "home"}/>}
-        {playingPage && actions && player && <section className={`panel poker-controls poker-player-controls poker-dock ${styles.panel}`} aria-label="ปุ่มเล่น">
-          <div className="poker-control-heading"><strong>ถึงตาคุณ</strong><span>{player.name} · {player.stack} Chips</span></div>
+        {playingPage && actions && player && <section className={`panel poker-controls poker-player-controls poker-dock ${styles.panel}`} aria-label="ปุ่มเล่น" data-raise-open={raiseOpen || undefined}>
+          <div className="poker-control-heading"><strong>ถึงตาคุณ</strong><span>Pot {pad} · คุณมี {player.stack} Chips</span></div>
           {error && <p className={styles.feedback} data-kind="error" role="alert">⚠ {error}</p>}
           <div role="status">{busy ? <p className={styles.feedback} data-kind="waiting">กำลังส่งคำสั่ง…</p> : offline ? <p className={styles.feedback} data-kind="waiting">กำลังเชื่อมต่อโต๊ะใหม่…</p> : notice ? <p className={styles.feedback} data-kind="success">{notice}</p> : null}</div>
           <div className="poker-action-buttons">
@@ -736,7 +750,7 @@ export default function RoomsPage() {
             <button type="button" className={styles.primary} disabled={unavailable} onClick={() => play("match")}>{actions.due ? `Call ${actions.due}` : "Check"}</button>
             {actions.raise && <button type="button" className={styles.green} disabled={unavailable} aria-expanded={raiseOpen} onClick={() => { setWager(String(actions.min)); setRaiseOpen(!raiseOpen); }}>Raise</button>}
           </div>
-          {game?.hand === 1 && <details className={styles.turnHelp}>
+          {game?.hand === 1 && !raiseOpen && <details className={styles.turnHelp}>
             <summary>คำสั่งนี้ใช้ยังไง</summary>
             <p>{actions.due ? `Call ลงเพิ่ม ${actions.due} ชิปเพื่อตามยอด` : "Check ผ่านตาโดยไม่ลงชิปเพิ่ม"} · Fold ออกจากมือนี้{actions.raise ? " · Raise เพิ่มยอดเดิมพัน" : ""}</p>
           </details>}

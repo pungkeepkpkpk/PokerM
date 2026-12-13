@@ -10,15 +10,14 @@ import { avatarCatalog, tableCatalog, chipCatalog } from "../../lib/room-profile
 export function PlayerAvatar({ skin, small = false }: { skin: string; small?: boolean }) {
   const avatar = avatarCatalog.find(item => item.id === skin) ?? avatarCatalog[0];
   const [color, shadow, face] = avatar.palette;
-  return <span className={styles.playerAvatar} data-skin={avatar.id} data-small={small || undefined} aria-hidden="true"
+  return <span className={styles.playerAvatar} data-skin={avatar.id} data-small={small || undefined} data-special={avatar.special || undefined} aria-hidden="true"
     style={{ "--skin": color, "--shadow": shadow, "--face": face } as CSSProperties}>
-    <span className={styles.avatarFace}><span className={styles.avatarEyes}/><span className={styles.avatarSuit}>{avatar.suit}</span></span>
+    <span className={styles.avatarFace}><span className={styles.avatarEyes}/>{avatar.special && <span className={styles.avatarVisor}/>}<span className={styles.avatarSuit}>{avatar.suit}</span></span>
   </span>;
 }
 
 export default function ProfileStudio({ profile, onSave }: { profile: RoomProfile; onSave: (value: RoomProfile) => Promise<void> }) {
   const [draft, setDraft] = useState(profile);
-  const [seasonal, setSeasonal] = useState(false);
   const [saving, setSaving] = useState(false);
   const changed = Object.keys(profile).some(key => profile[key as keyof RoomProfile] !== draft[key as keyof RoomProfile]);
   const set = <K extends keyof RoomProfile>(key: K, value: RoomProfile[K]) => setDraft(current => ({ ...current, [key]: value }));
@@ -40,14 +39,10 @@ export default function ProfileStudio({ profile, onSave }: { profile: RoomProfil
       <div className={styles.studioControls}>
         <fieldset className={styles.skinFieldset}>
           <legend>สกินผู้เล่น</legend>
-          <div className={styles.skinFilters} role="group" aria-label="คอลเลกชันสกิน">
-            <button type="button" aria-pressed={!seasonal} onClick={() => setSeasonal(false)}>คอลเลกชันหลัก</button>
-            <button type="button" aria-pressed={seasonal} onClick={() => setSeasonal(true)}>เทศกาล</button>
-          </div>
           <div className={styles.skinOptions}>
-            {avatarCatalog.filter(skin => Boolean(skin.seasonal) === seasonal).map(skin => <label key={skin.id} className={styles.skinCard}>
+            {avatarCatalog.map(skin => <label key={skin.id} className={styles.skinCard}>
               <input type="radio" name="avatar" value={skin.id} checked={draft.avatar === skin.id} onChange={() => set("avatar", skin.id)}/>
-              <PlayerAvatar skin={skin.id} small/>
+              <PlayerAvatar skin={skin.id}/>
               <span>{skin.name}</span>
             </label>)}
           </div>

@@ -304,6 +304,26 @@ export default function LedgerPage() {
     } catch {}
   }, [draft, state?.mode, state?.username]);
 
+  const [roomSignedIn,setRoomSignedIn]=useState(false);
+  useEffect(()=>{
+    const controller = new AbortController();
+    async function readAccount() {
+      try {
+        const res = await fetch("/api/rooms?owned=1", {cache:"no-store", signal:controller.signal});
+        const account = res.ok ? await res.json() as {signedIn?: boolean} : null;
+        if (!controller.signal.aborted) setRoomSignedIn(Boolean(account?.signedIn));
+      } catch {}
+    }
+    void readAccount();
+    window.addEventListener("pageshow", readAccount);
+    window.addEventListener("focus", readAccount);
+    return () => {
+      controller.abort();
+      window.removeEventListener("pageshow", readAccount);
+      window.removeEventListener("focus", readAccount);
+    };
+  },[]);
+
   const draftValues=draft.entries.map(e=>amountToCents(e.amount));
   const roundTotal=draftValues.reduce<number>((sum,v)=>sum+(v??0),0);
   const incomplete=draftValues.some(value=>value===null);
@@ -535,7 +555,7 @@ export default function LedgerPage() {
         <button className="brand" onClick={()=>navigateTab(state?.mode==="admin"?"round":"stats")}>
           <span className="brand-icon" aria-hidden="true">♠</span><span>Poker<span className="brand-gold">M</span></span>
         </button>
-        {home&&!seatInvite&&!pokerEntry&&<a className="outline sign ledger-login" href="/rooms?mode=login"><LogIn aria-hidden="true"/><span>ล็อกอิน</span></a>}
+        {home&&!seatInvite&&!pokerEntry&&<a className="outline sign ledger-login" href="/rooms?mode=login">{roomSignedIn?<Users aria-hidden="true"/>:<LogIn aria-hidden="true"/>}<span>{roomSignedIn?"โปรไฟล์":"ล็อกอิน"}</span></a>}
         {!home&&state?.mode==="admin" ? <button className="outline sign" onClick={()=>void perform({action:"logout"})} disabled={busy||saving}><LogOut aria-hidden="true"/><span>ออกจากระบบ</span></button>
         : !home&&state?.mode==="viewer" ? <button className="outline sign" onClick={()=>{setChoosingRole(true);setLoginOpen(false);}}>เลือกบทบาท</button>
         : null}
@@ -563,14 +583,13 @@ export default function LedgerPage() {
           {!setupActive&&!loginOpen&&!seatInvite&&!pokerEntry&&!universalEntry&&<>
             <h2>Poker</h2>
             <div className="role-options ledger-entry">
-              <a className="role-option ledger-primary" href="/rooms?mode=create"><Plus aria-hidden="true"/><span><strong>สร้างโต๊ะ</strong><small>ตั้งโต๊ะและเชิญเพื่อนด้วย QR</small></span></a>
-              <a className="role-option" href="/rooms?mode=join"><Spade aria-hidden="true"/><span><strong>เข้าร่วมด้วยรหัส</strong><small>ใช้รหัสห้อง 6 ตัว เข้าด้วยบัญชีหรือ Guest</small></span></a>
-              <a className="role-option ledger-practice" href="/practice"><Spade aria-hidden="true"/><span><strong>ลองเดินมือคนเดียว</strong><small>ฝึก Call, Check และ Fold ด้วยชิปจำลอง</small></span></a>
-              <a className="role-option" href="/rooms?mode=watch"><Radio aria-hidden="true"/><span><strong>ดูโต๊ะสด</strong><small>เข้าชมโต๊ะที่ Host เปิดให้ดูด้วยรหัสห้อง</small></span></a>
+              <a className="role-option ledger-primary" href="/rooms?mode=create"><Plus aria-hidden="true"/><span><strong>สร้างโต๊ะ</strong></span></a>
+              <a className="role-option" href="/rooms?mode=join"><Spade aria-hidden="true"/><span><strong>เข้าร่วมด้วยรหัส</strong></span></a>
+              <a className="role-option" href="/rooms?mode=watch"><Radio aria-hidden="true"/><span><strong>ดูโต๊ะสด</strong></span></a>
             </div>
             <section className="home-other-games">
               <h2>เกมอื่น ๆ</h2>
-              <div className="role-options ledger-entry"><a className="role-option" href="/games?view=other"><LayoutGrid aria-hidden="true"/><span><strong>เลือกเกมอื่น</strong><small>เปิด Universal Game และดูเกมที่มีให้เลือก</small></span></a></div>
+              <div className="role-options ledger-entry"><a className="role-option" href="/games?view=other"><LayoutGrid aria-hidden="true"/><span><strong>เลือกเกมอื่น</strong></span></a></div>
             </section>
           </>}
           {universalEntry&&!seatInvite&&!pokerEntry&&<a className="game-back" href="/games"><LayoutGrid aria-hidden="true"/> เลือกเกมอื่น</a>}
