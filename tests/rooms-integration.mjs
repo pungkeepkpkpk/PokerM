@@ -434,6 +434,11 @@ try {
   await viewer("", { op: "watch", invite: rotated.invite });
   await action(hostB, rotated, "setWatching", { enabled: false });
   await get(viewer, bId, 404);
+  await hostA("", { op: "saveProfile", profile: { sound: true, avatar: "frost", table: "wine", chips: "winter" } });
+  const soundSaved = await hostA("", { op: "saveSound", sound: false });
+  assert.deepEqual(soundSaved.profile, { sound: false, avatar: "frost", table: "wine", chips: "winter" });
+  assert.deepEqual((await hostA("?owned=1")).profile, soundSaved.profile);
+  await viewer("", { op: "saveSound", sound: false }, 401);
   console.log("PASS: opt-in spectator, read-only projection, rotation and Host revocation");
   console.log("PASS: six-character invites, case-insensitive legacy invites and attempt limit");
   console.log("PASS: real Passkey signatures, Host ownership continuity, standalone registration, replay, origin and sign-out");

@@ -3,7 +3,7 @@ import { BarChart3, House, Palette, UserRound } from "lucide-react";
 const pages = [
   { id: "home", label: "Home", href: "/", Icon: House },
   { id: "statistics", label: "Statistics", href: "/rooms?mode=stats", Icon: BarChart3 },
-  { id: "cosmetics", label: "Cosmetics", href: "/rooms?mode=cosmetics", Icon: Palette },
+  { id: "cosmetics", label: "แต่งตัวละครและโต๊ะ", href: "/rooms?mode=cosmetics", Icon: Palette },
   { id: "profile", label: "Profile", href: "/rooms?mode=login", Icon: UserRound },
 ] as const;
 

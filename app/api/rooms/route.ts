@@ -282,6 +282,17 @@ export async function POST(req: Request) {
         },
       });
     }
+    if (op === "saveSound") {
+      if (!account) return bad("เข้าสู่ระบบก่อนบันทึก", 401);
+      if (typeof body.sound !== "boolean") return bad("ตรวจการตั้งค่าเสียง");
+      const saved = await db.prepare(`INSERT INTO room_profiles (owner, settings) VALUES (?, ?)
+        ON CONFLICT(owner) DO UPDATE SET settings=json_set(room_profiles.settings, '$.sound', json(?))
+        RETURNING settings`)
+        .bind(account, JSON.stringify({ ...profileDefaults, sound: body.sound }), JSON.stringify(body.sound))
+        .first<{ settings: string }>();
+      if (!saved) return bad("บันทึกเสียงไม่สำเร็จ", 500);
+      return response({ profile: JSON.parse(saved.settings) });
+    }
     if (op === "saveProfile") {
       if (!account) return bad("เข้าสู่ระบบก่อนบันทึก", 401);
       const value = body.profile;

@@ -1006,3 +1006,5 @@ body { background:#edf0fa; }
   display:grid; place-items:center; flex:none; width:34px; aspect-ratio:1; color:#5a401c;
   background:#f8dda0; border-radius:9px;
 }
+
+.dashboard-nav a span { white-space:normal; text-align:center; line-height:1.2; }

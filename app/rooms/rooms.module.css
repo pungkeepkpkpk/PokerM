@@ -300,3 +300,8 @@
 
 .shell .headerControl { display:inline-flex; align-items:center; justify-content:center; gap:6px; min-width:44px; }
 .shell .panel[hidden] { display:none; }
+
+.personalSettings { display:grid; gap:10px; min-width:0; padding-block:6px 10px; }
+.settingRow { display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; border-bottom:1px solid #8299b344; padding-block:6px; }
+.settingRow label:has(select) { width:100%; grid-template-columns:1fr minmax(105px, 42%); align-items:center; }
+.settingRow small { font-weight:650; }
