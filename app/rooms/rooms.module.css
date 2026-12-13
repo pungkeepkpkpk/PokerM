@@ -253,4 +253,5 @@
 .shell .profileIdentity .playerAvatar { width:56px; }
 .shell .profileIdentity .secondaryLink { grid-column:1/-1; justify-content:center; color:#142239; border-radius:10px; background:#e9efff; text-decoration:none; }
 .shell .profileSetting { background:#8299b315; padding:12px; border:0; border-radius:12px; }
-.skinCard input { z-index:1; }
+.skinCard input { z-index:10; }
+.chipPreview :global(.poker-value-stacks), .chipPreview :global(.poker-value-stacks *) { pointer-events:none; }
